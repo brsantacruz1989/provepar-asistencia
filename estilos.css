@@ -146,7 +146,7 @@ input:focus { border-color: var(--azul); background: #fff; outline: none; box-sh
 
 /* Cámara */
 #p-camara { padding: 0; gap: 0; flex: 1; background: var(--azul-muy-osc); }
-.visor { position: relative; flex: 1; min-height: 62dvh; overflow: hidden; background: var(--azul-muy-osc); }
+.visor { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--azul-muy-osc); }
 .visor video, .visor img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .visor img { object-fit: contain; }
 .visor video.espejo { transform: scaleX(-1); }
@@ -163,12 +163,12 @@ input:focus { border-color: var(--azul); background: #fff; outline: none; box-sh
 @keyframes flash { from { opacity: .9; } to { opacity: 0; } }
 .cam-error { position: absolute; inset: 0; display: grid; place-content: center; gap: 10px; padding: 28px; text-align: center; color: #fff; background: var(--azul-muy-osc); }
 .cam-error p { margin: 0; opacity: .8; }
-.controles-cam, .controles-previa { display: flex; align-items: center; justify-content: space-around; padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); background: var(--azul-muy-osc); }
+.controles-cam, .controles-previa { flex: none; display: flex; align-items: center; justify-content: space-around; padding: 14px 16px calc(14px + env(safe-area-inset-bottom)); background: var(--azul-muy-osc); }
 .controles-previa { gap: 12px; }
 .controles-previa .primario { margin: 0; background: var(--rojo); box-shadow: none; }
 .controles-previa .secundario { background: rgba(255,255,255,.12); color: #fff; }
-.disparador { width: 80px; height: 80px; border-radius: 50%; background: transparent; border: 4px solid #fff; display: grid; place-items: center; padding: 0; }
-.disparador span { width: 62px; height: 62px; border-radius: 50%; background: var(--rojo); transition: transform .1s; }
+.disparador { width: 74px; height: 74px; border-radius: 50%; background: transparent; border: 4px solid #fff; display: grid; place-items: center; padding: 0; }
+.disparador span { width: 56px; height: 56px; border-radius: 50%; background: var(--rojo); transition: transform .1s; }
 .disparador:active span { transform: scale(.86); }
 .redondo { width: 48px; height: 48px; border-radius: 50%; background: rgba(255,255,255,.14); color: #fff; display: grid; place-items: center; }
 .redondo svg { width: 24px; height: 24px; }
@@ -201,3 +201,11 @@ input:focus { border-color: var(--azul); background: #fff; outline: none; box-sh
 
 .leaflet-container { font-family: inherit; }
 .leaflet-control-attribution { font-size: 9px; }
+
+/* La pantalla de la camara entra exacta en el alto visible (con barra de Android/iPhone) */
+body.modo-camara { overflow: hidden; }
+body.modo-camara .app { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; padding-bottom: 0; }
+body.modo-camara .barra { padding-top: max(6px, env(safe-area-inset-top)); padding-bottom: 6px; }
+body.modo-camara .logo { height: 32px; }
+body.modo-camara .pasos { padding: 8px 16px; }
+body.modo-camara #p-camara { min-height: 0; }

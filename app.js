@@ -1,4 +1,4 @@
-import { ENDPOINT } from "./config.js?v=5";
+import { ENDPOINT } from "./config.js?v=6";
 
 // Si el navegador mezcla una pagina vieja con este codigo, recargar una vez sin cache.
 if (!document.getElementById("p-ingreso")) {
@@ -37,6 +37,7 @@ setInterval(tick, 1000);
 
 function ir(nombre) {
   for (const p of PANTALLAS) $("p-" + p).hidden = p !== nombre;
+  document.body.classList.toggle("modo-camara", nombre === "camara");
   const orden = ["ubicacion", "camara", "confirmar"];
   const i = orden.indexOf(nombre);
   $("pasos").hidden = i < 0;
