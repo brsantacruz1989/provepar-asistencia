@@ -97,7 +97,7 @@ input:focus { border-color: var(--azul); background: #fff; outline: none; box-sh
 .instalar strong { color: var(--azul-muy-osc); font-size: 15px; }
 .instalar span { color: var(--gris); font-size: 13px; }
 .btn-instalar { background: var(--rojo); color: #fff; font-weight: 600; font-size: 14px; height: 40px; padding: 0 16px; border-radius: 12px; }
-.hoja-ios { position: fixed; inset: 0; z-index: 2000; background: rgba(30,31,77,.55); display: flex; align-items: flex-end; justify-content: center; animation: entrar .2s ease; }
+.hoja-ios { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 2000; background: rgba(30,31,77,.55); display: flex; align-items: flex-end; justify-content: center; animation: entrar .2s ease; }
 .hoja { background: var(--blanco); width: 100%; max-width: 480px; border-radius: 24px 24px 0 0; padding: 24px 20px calc(24px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 6px; }
 .hoja strong { font-size: 18px; color: var(--azul-muy-osc); }
 .hoja ol { margin: 8px 0; padding-left: 22px; display: grid; gap: 10px; line-height: 1.45; }
@@ -122,9 +122,9 @@ input:focus { border-color: var(--azul); background: #fff; outline: none; box-sh
 
 /* Mapa */
 .mapa-caja { position: relative; border-radius: var(--radio); overflow: hidden; box-shadow: var(--sombra); }
-.mapa { height: 46dvh; min-height: 260px; background: #dfe3ea; z-index: 0; }
+.mapa { height: 42vh; height: 42dvh; min-height: 200px; max-height: 460px; background: #dfe3ea; z-index: 0; }
 .mapa.mini { height: 160px; min-height: 0; border-radius: 14px; }
-.mapa-velo { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; background: rgba(245,245,250,.88); backdrop-filter: blur(2px); z-index: 500; text-align: center; padding: 20px; transition: opacity .4s; }
+.mapa-velo { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: grid; place-content: center; justify-items: center; gap: 14px; background: rgba(245,245,250,.88); backdrop-filter: blur(2px); z-index: 500; text-align: center; padding: 20px; transition: opacity .4s; }
 .mapa-velo p { margin: 0; font-weight: 600; color: var(--azul); }
 .mapa-velo.oculto { opacity: 0; pointer-events: none; }
 .pulso { width: 22px; height: 22px; border-radius: 50%; background: var(--azul); box-shadow: 0 0 0 0 rgba(63,64,147,.6); animation: pulso 1.4s infinite; }
@@ -147,10 +147,10 @@ input:focus { border-color: var(--azul); background: #fff; outline: none; box-sh
 /* Cámara */
 #p-camara { padding: 0; gap: 0; flex: 1; background: var(--azul-muy-osc); }
 .visor { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--azul-muy-osc); }
-.visor video, .visor img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.visor video, .visor img { position: absolute; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
 .visor img { object-fit: contain; }
 .visor video.espejo { transform: scaleX(-1); }
-.marco { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.marco { position: absolute; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
 .marco > rect { fill: rgba(30,31,77,.6); }
 #ovalo { animation: marcha 12s linear infinite; }
 @keyframes marcha { to { stroke-dashoffset: -180; } }
@@ -158,10 +158,10 @@ input:focus { border-color: var(--azul); background: #fff; outline: none; box-sh
 .visor.tomada .marco { display: none; }
 .visor-guia { position: absolute; left: 16px; right: 16px; bottom: 18px; margin: 0 auto; width: fit-content; padding: 8px 16px; border-radius: 99px; background: rgba(30,31,77,.7); text-align: center; color: #fff; font-weight: 500; font-size: 15px; }
 .visor.tomada .visor-guia { top: 14px; bottom: auto; }
-.flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+.flash { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: #fff; opacity: 0; pointer-events: none; }
 .flash.on { animation: flash .35s ease-out; }
 @keyframes flash { from { opacity: .9; } to { opacity: 0; } }
-.cam-error { position: absolute; inset: 0; display: grid; place-content: center; gap: 10px; padding: 28px; text-align: center; color: #fff; background: var(--azul-muy-osc); }
+.cam-error { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: grid; place-content: center; gap: 10px; padding: 28px; text-align: center; color: #fff; background: var(--azul-muy-osc); }
 .cam-error p { margin: 0; opacity: .8; }
 .controles-cam, .controles-previa { flex: none; display: flex; align-items: center; justify-content: space-around; padding: 14px 16px calc(14px + env(safe-area-inset-bottom)); background: var(--azul-muy-osc); }
 .controles-previa { gap: 12px; }

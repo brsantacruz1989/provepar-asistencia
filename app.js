@@ -1,4 +1,4 @@
-import { ENDPOINT } from "./config.js?v=6";
+import { ENDPOINT } from "./config.js?v=7";
 
 // Si el navegador mezcla una pagina vieja con este codigo, recargar una vez sin cache.
 if (!document.getElementById("p-ingreso")) {
@@ -59,9 +59,26 @@ function cargando(boton, activo, texto) {
   if (texto) boton.textContent = texto;
 }
 
-function vibrar(ms = 30) { try { navigator.vibrate?.(ms); } catch { /* opcional */ } }
+function vibrar(ms = 30) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch { /* opcional */ } }
 
 // ---------------------------------------------------------------- Backend
+
+// Compatibles con celulares viejos (iOS 12+, Android 7+).
+function limite(ms) {
+  if (typeof AbortController === "undefined") return undefined;
+  const control = new AbortController();
+  setTimeout(() => control.abort(), ms);
+  return control.signal;
+}
+
+function uuid() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  const b = new Uint8Array(16);
+  crypto.getRandomValues(b);
+  b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
 
 async function api(datos) {
   if (demo) return simular(datos);
@@ -73,7 +90,7 @@ async function api(datos) {
       headers: { "Content-Type": "text/plain;charset=UTF-8" },
       credentials: "omit",
       body: JSON.stringify(datos),
-      signal: AbortSignal.timeout(45000),
+      signal: limite(45000),
     });
   } catch {
     throw new Error("Sin conexión. Revisá tus datos móviles o Wi-Fi y volvé a intentar.");
@@ -90,7 +107,7 @@ async function simular(datos) {
   const empleado = { codigo: datos.ci, nombre: "Persona de prueba " + Number(datos.ci) };
   const ultima = marcasDemo.get(datos.ci) || null;
   if (datos.accion === "identificar") {
-    return { empleado, ultima, sugerido: ultima?.tipo === "Entrada" ? "Salida" : "Entrada" };
+    return { empleado, ultima, sugerido: ultima && ultima.tipo === "Entrada" ? "Salida" : "Entrada" };
   }
   const ahora = new Date();
   const marcacion = { tipo: datos.tipo, hora: fmtHora(ahora), fecha: ahora.toLocaleDateString("es-PY"), sitio: "", observacion: "" };
@@ -276,7 +293,7 @@ async function iniciarCamara() {
   $("visor-guia").textContent = "Ubicá tu cara dentro del óvalo";
   detenerCamara();
   try {
-    if (!navigator.mediaDevices?.getUserMedia) throw new Error("sin cámara");
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("sin cámara");
     flujo = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: frontal ? "user" : "environment", width: { ideal: 1280 }, height: { ideal: 960 } },
       audio: false,
@@ -291,7 +308,7 @@ async function iniciarCamara() {
 }
 
 function detenerCamara() {
-  flujo?.getTracks().forEach((t) => t.stop());
+  if (flujo) flujo.getTracks().forEach((t) => t.stop());
   flujo = null;
   video.srcObject = null;
 }
@@ -350,8 +367,8 @@ function sellar(ctx, ancho, alto) {
   const ahora = new Date();
   const p = estado.posicion;
   const lineas = [
-    `${estado.tipo?.toUpperCase() || ""} · ${ahora.toLocaleDateString("es-PY", { timeZone: ZONA })} ${fmtHora(ahora, true)}`,
-    `${estado.empleado?.nombre || ""} · CI ${estado.credenciales?.ci || ""}`,
+    `${(estado.tipo || "").toUpperCase()} · ${ahora.toLocaleDateString("es-PY", { timeZone: ZONA })} ${fmtHora(ahora, true)}`,
+    `${estado.empleado ? estado.empleado.nombre : ""} · CI ${estado.credenciales ? estado.credenciales.ci : ""}`,
     p ? `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)} (±${p.precision} m)` : "",
   ].filter(Boolean);
   const alt = 34 + lineas.length * 32;
@@ -406,7 +423,7 @@ $("registrar").addEventListener("click", async () => {
   cargando(boton, true, "Registrando");
   $("msg-registro").textContent = "";
   // El mismo identificador en los reintentos evita marcaciones duplicadas.
-  estado.solicitud ||= crypto.randomUUID();
+  if (!estado.solicitud) estado.solicitud = uuid();
   try {
     const { marcacion } = await api({
       accion: "marcar", ...estado.credenciales, tipo: estado.tipo,
