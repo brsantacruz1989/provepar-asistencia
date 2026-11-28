@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#29265c">
+  <title>Asistencia | Provepar</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="stylesheet" href="./estilos.css">
+  <script src="./app.js" type="module"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="./icon-192.png" alt="" width="44" height="44">
+      <span>Provepar</span>
+    </header>
+    <section class="card" aria-labelledby="titulo">
+      <h1 id="titulo">Control de asistencia</h1>
+      <div id="demo" hidden>
+        <strong>Demo local. Las marcas no se guardan en Google Sheets.</strong>
+        <p>CI de prueba: 00000001 o 00000002<br>PIN: 123456</p>
+      </div>
+      <form id="ingreso">
+        <label for="ci">Cédula de identidad</label>
+        <input id="ci" inputmode="numeric" autocomplete="username" pattern="[0-9]{1,12}" maxlength="12" required>
+        <label for="pin">PIN</label>
+        <input id="pin" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{4,12}" maxlength="12" required>
+        <button>Continuar</button>
+      </form>
+      <form id="marcar" hidden>
+        <p id="empleado"></p>
+        <p id="ultima"></p>
+        <label for="tipo">Tipo de marcación</label>
+        <select id="tipo">
+          <option>Entrada</option>
+          <option>Salida</option>
+        </select>
+        <div id="captura">
+          <label for="foto">Foto de la marcación</label>
+          <input id="foto" type="file" accept="image/*" capture="user">
+        </div>
+        <button id="registrar">Registrar entrada</button>
+        <button class="secondary" id="atras" type="button">Volver</button>
+      </form>
+      <p id="estado" role="status" aria-live="polite"></p>
+    </section>
+  </main>
+</body>
+</html>
