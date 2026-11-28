@@ -2,50 +2,169 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#29265c">
   <title>Asistencia | Provepar</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
   <link rel="stylesheet" href="./estilos.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="./app.js" type="module"></script>
 </head>
 <body>
-  <main>
-    <header>
-      <img src="./icon-192.png" alt="" width="44" height="44">
-      <span>Provepar</span>
+  <div class="app">
+    <header class="barra">
+      <img src="./icon-192.png" alt="" width="36" height="36">
+      <div class="marca"><strong>Provepar</strong><span>Control de asistencia</span></div>
+      <time id="reloj" class="reloj"></time>
     </header>
-    <section class="card" aria-labelledby="titulo">
-      <h1 id="titulo">Control de asistencia</h1>
-      <div id="demo" hidden>
-        <strong>Demo local. Las marcas no se guardan en Google Sheets.</strong>
-        <p>CI de prueba: 00000001 o 00000002<br>PIN: 123456</p>
+
+    <ol class="pasos" id="pasos" hidden aria-label="Progreso">
+      <li data-paso="ubicacion"><span>1</span>Ubicación</li>
+      <li data-paso="camara"><span>2</span>Foto</li>
+      <li data-paso="confirmar"><span>3</span>Confirmar</li>
+    </ol>
+
+    <!-- 1. Ingreso -->
+    <section class="pantalla" id="p-ingreso">
+      <div class="hero">
+        <p class="fecha" id="fecha"></p>
+        <p class="hora-grande" id="hora-grande"></p>
       </div>
-      <form id="ingreso">
+      <form id="ingreso" class="tarjeta" novalidate>
+        <h1>Marcá tu asistencia</h1>
+        <div id="demo" class="aviso" hidden>Demo local: CI 00000001 o 00000002, PIN 123456. No se guarda en la planilla.</div>
         <label for="ci">Cédula de identidad</label>
-        <input id="ci" inputmode="numeric" autocomplete="username" pattern="[0-9]{1,12}" maxlength="12" required>
+        <input id="ci" inputmode="numeric" autocomplete="username" maxlength="12" placeholder="Ej. 4567890" required>
         <label for="pin">PIN</label>
-        <input id="pin" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{4,12}" maxlength="12" required>
-        <button>Continuar</button>
-      </form>
-      <form id="marcar" hidden>
-        <p id="empleado"></p>
-        <p id="ultima"></p>
-        <label for="tipo">Tipo de marcación</label>
-        <select id="tipo">
-          <option>Entrada</option>
-          <option>Salida</option>
-        </select>
-        <div id="captura">
-          <label for="foto">Foto de la marcación</label>
-          <input id="foto" type="file" accept="image/*" capture="user">
+        <div class="pin-caja">
+          <input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="••••••" required>
+          <button type="button" class="ver" id="ver-pin" aria-label="Mostrar PIN">Ver</button>
         </div>
-        <button id="registrar">Registrar entrada</button>
-        <button class="secondary" id="atras" type="button">Volver</button>
+        <button class="primario" id="btn-ingresar">Ingresar</button>
+        <p class="mensaje" id="msg-ingreso" role="alert"></p>
       </form>
-      <p id="estado" role="status" aria-live="polite"></p>
     </section>
-  </main>
+
+    <!-- 2. Tipo -->
+    <section class="pantalla" id="p-tipo" hidden>
+      <div class="tarjeta saludo">
+        <div class="avatar" id="avatar"></div>
+        <div>
+          <p class="hola">Hola,</p>
+          <h1 id="nombre"></h1>
+          <p class="sub" id="ultima"></p>
+        </div>
+      </div>
+      <p class="pregunta">¿Qué vas a marcar?</p>
+      <div class="tipos">
+        <button class="tipo entrada" data-tipo="Entrada">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3M14 3h5a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-5"/></svg>
+          <strong>Entrada</strong><span>Empiezo mi turno</span>
+        </button>
+        <button class="tipo salida" data-tipo="Salida">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 17l5-5-5-5M21 12H9M10 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></svg>
+          <strong>Salida</strong><span>Termino mi turno</span>
+        </button>
+      </div>
+      <button class="enlace" id="salir">No soy yo · Salir</button>
+    </section>
+
+    <!-- 3. Ubicación -->
+    <section class="pantalla" id="p-ubicacion" hidden>
+      <div class="mapa-caja">
+        <div id="mapa" class="mapa"></div>
+        <div class="mapa-velo" id="mapa-velo">
+          <div class="pulso"></div>
+          <p id="velo-texto">Buscando tu ubicación…</p>
+        </div>
+      </div>
+      <div class="tarjeta compacta">
+        <div class="gps-estado" id="gps-estado" data-estado="buscando">
+          <span class="punto"></span>
+          <div><strong id="gps-titulo">Buscando señal GPS…</strong><span id="gps-detalle">Mantené el celular quieto unos segundos.</span></div>
+        </div>
+        <div class="ayuda" id="gps-ayuda" hidden>
+          <strong>La ubicación está bloqueada.</strong>
+          <ol>
+            <li>Tocá el candado o ícono a la izquierda de la dirección.</li>
+            <li>Entrá en <b>Permisos</b> y activá <b>Ubicación</b>.</li>
+            <li>Verificá que el GPS del celular esté encendido.</li>
+          </ol>
+        </div>
+        <button class="primario" id="gps-ok" disabled>Usar esta ubicación</button>
+        <button class="secundario" id="gps-reintentar" hidden>Volver a intentar</button>
+        <button class="enlace" data-atras="tipo">Volver</button>
+      </div>
+    </section>
+
+    <!-- 4. Cámara -->
+    <section class="pantalla" id="p-camara" hidden>
+      <div class="visor" id="visor">
+        <video id="video" playsinline muted autoplay></video>
+        <img id="foto-previa" alt="Foto tomada" hidden>
+        <svg class="marco" viewBox="0 0 300 400" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <defs><mask id="hueco"><rect width="300" height="400" fill="white"/><ellipse cx="150" cy="180" rx="95" ry="125" fill="black"/></mask></defs>
+          <rect width="300" height="400" fill="rgba(15,12,40,.55)" mask="url(#hueco)"/>
+          <ellipse id="ovalo" cx="150" cy="180" rx="95" ry="125" fill="none" stroke="#fff" stroke-width="3" stroke-dasharray="10 8"/>
+          <g class="esquinas" stroke="#fff" stroke-width="4" fill="none" stroke-linecap="round">
+            <path d="M40 60v-25h25M260 60v-25h-25M40 330v25h25M260 330v25h-25"/>
+          </g>
+        </svg>
+        <p class="visor-guia" id="visor-guia">Ubicá tu cara dentro del óvalo</p>
+        <div class="flash" id="flash"></div>
+        <div class="cam-error" id="cam-error" hidden>
+          <strong>No pudimos abrir la cámara.</strong>
+          <p>Permití el acceso a la cámara desde el candado de la dirección y volvé a intentar.</p>
+          <button class="secundario" id="cam-reintentar">Volver a intentar</button>
+        </div>
+      </div>
+      <div class="controles-cam">
+        <button class="redondo chico" data-atras="ubicacion" aria-label="Volver">
+          <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <button class="disparador" id="disparar" aria-label="Tomar foto"><span></span></button>
+        <button class="redondo chico" id="girar" aria-label="Cambiar cámara">
+          <svg viewBox="0 0 24 24"><path d="M20 7h-3l-2-3H9L7 7H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1zM9 14a3 3 0 0 0 5 2M15 12a3 3 0 0 0-5-2"/></svg>
+        </button>
+      </div>
+      <div class="controles-previa" id="controles-previa" hidden>
+        <button class="secundario" id="repetir">Repetir</button>
+        <button class="primario" id="usar-foto">Usar foto</button>
+      </div>
+    </section>
+
+    <!-- 5. Confirmar -->
+    <section class="pantalla" id="p-confirmar" hidden>
+      <div class="tarjeta resumen">
+        <div class="resumen-tipo" id="res-tipo"></div>
+        <div class="resumen-fila">
+          <img id="res-foto" alt="Tu foto">
+          <div>
+            <p class="res-nombre" id="res-nombre"></p>
+            <p class="res-hora" id="res-hora"></p>
+            <p class="sub" id="res-precision"></p>
+          </div>
+        </div>
+        <div id="res-mapa" class="mapa mini"></div>
+        <button class="primario grande" id="registrar">Registrar</button>
+        <p class="mensaje" id="msg-registro" role="alert"></p>
+        <button class="enlace" data-atras="camara">Cambiar foto</button>
+      </div>
+    </section>
+
+    <!-- 6. Listo -->
+    <section class="pantalla" id="p-listo" hidden>
+      <div class="listo">
+        <svg class="check" viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="24"/><path d="M15 27l7 7 15-16"/></svg>
+        <h1 id="listo-titulo">Entrada registrada</h1>
+        <p class="listo-hora" id="listo-hora"></p>
+        <p class="sub" id="listo-detalle"></p>
+        <p class="alerta" id="listo-obs" hidden></p>
+        <button class="primario" id="terminar">Listo</button>
+      </div>
+    </section>
+  </div>
 </body>
 </html>
