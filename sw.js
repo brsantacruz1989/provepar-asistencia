@@ -1,5 +1,5 @@
-const CACHE = "provepar-asistencia-v4";
-const ARCHIVOS = ["./", "./index.html", "./estilos.css", "./app.js", "./config.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
+const CACHE = "provepar-asistencia-v5";
+const ARCHIVOS = ["./", "./index.html", "./estilos.css", "./app.js", "./config.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./icon-maskable-192.png", "./icon-maskable-512.png", "./apple-touch-icon.png", "./favicon-32.png", "./logo-provepar.png", "./isotipo.png"];
 
 self.addEventListener("install", (evento) => {
   evento.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ARCHIVOS)));

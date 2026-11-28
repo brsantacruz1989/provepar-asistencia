@@ -1,4 +1,4 @@
-import { ENDPOINT } from "./config.js?v=4";
+import { ENDPOINT } from "./config.js?v=5";
 
 // Si el navegador mezcla una pagina vieja con este codigo, recargar una vez sin cache.
 if (!document.getElementById("p-ingreso")) {
@@ -354,18 +354,24 @@ function sellar(ctx, ancho, alto) {
     p ? `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)} (±${p.precision} m)` : "",
   ].filter(Boolean);
   const alt = 34 + lineas.length * 32;
-  ctx.fillStyle = "rgba(20,17,50,.72)";
+  ctx.fillStyle = "rgba(30,31,77,.82)";
   ctx.fillRect(0, alto - alt, ancho, alt);
+  ctx.fillStyle = estado.tipo === "Salida" ? "#CA3338" : "#3F4093";
+  ctx.fillRect(0, alto - alt, ancho, 6);
   ctx.fillStyle = "#fff";
   ctx.textAlign = "left";
   lineas.forEach((t, i) => {
-    ctx.font = (i === 0 ? "bold 28px" : "24px") + " system-ui, sans-serif";
+    ctx.font = (i === 0 ? "bold 28px" : "24px") + " Poppins, system-ui, sans-serif";
     ctx.fillText(t, 22, alto - alt + 40 + i * 32);
   });
-  ctx.font = "bold 22px system-ui, sans-serif";
-  ctx.textAlign = "right";
-  ctx.fillText("PROVEPAR", ancho - 22, alto - alt + 40);
+  if (isotipo.complete && isotipo.naturalWidth) {
+    const h = 64, w = h * isotipo.naturalWidth / isotipo.naturalHeight;
+    ctx.drawImage(isotipo, ancho - w - 22, alto - alt + 18, w, h);
+  }
 }
+
+const isotipo = new Image();
+isotipo.src = "./isotipo.png";
 
 // ---------------------------------------------------------------- 5. Confirmar
 
@@ -380,6 +386,7 @@ function prepararResumen() {
   $("res-hora").textContent = fmtHora(new Date());
   $("res-precision").textContent = `Ubicación con precisión de ${estado.posicion.precision} m`;
   $("registrar").textContent = "Registrar " + t.toLowerCase();
+  $("registrar").classList.toggle("rojo", t === "Salida");
   $("msg-registro").textContent = "";
   const { lat, lng } = estado.posicion;
   setTimeout(() => {
@@ -420,6 +427,7 @@ let autoSalida;
 
 function mostrarListo(m) {
   vibrar([40, 60, 40]);
+  $("listo").className = "listo " + m.tipo;
   $("listo-titulo").textContent = `${m.tipo} registrada`;
   $("listo-hora").textContent = m.hora;
   $("listo-detalle").textContent = `${estado.empleado.nombre} · ${m.fecha}` + (m.sitio ? ` · ${m.sitio}` : "") + (demo ? " · demo, no se guardó" : "");
@@ -431,5 +439,37 @@ function mostrarListo(m) {
 }
 
 $("terminar").addEventListener("click", () => { clearTimeout(autoSalida); salir(); });
+
+// ---------------------------------------------------------------- Instalar (Android e iPhone)
+
+const instalada = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const esIos = /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+let avisoInstalar = null;
+
+if (!instalada && esIos) {
+  $("instalar").hidden = false;
+  $("instalar-texto").textContent = "Agregala a tu pantalla de inicio.";
+}
+
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  avisoInstalar = e;
+  if (!instalada) $("instalar").hidden = false;
+});
+window.addEventListener("appinstalled", () => { $("instalar").hidden = true; avisoInstalar = null; });
+
+$("btn-instalar").addEventListener("click", async () => {
+  if (avisoInstalar) {
+    avisoInstalar.prompt();
+    const { outcome } = await avisoInstalar.userChoice.catch(() => ({}));
+    if (outcome === "accepted") $("instalar").hidden = true;
+    avisoInstalar = null;
+  } else if (esIos) {
+    $("hoja-ios").hidden = false;
+  }
+});
+$("cerrar-ios").addEventListener("click", () => { $("hoja-ios").hidden = true; });
+$("hoja-ios").addEventListener("click", (e) => { if (e.target.id === "hoja-ios") $("hoja-ios").hidden = true; });
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(console.warn);

@@ -3,22 +3,30 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#29265c">
+  <meta name="theme-color" content="#2A2C6B">
   <title>Asistencia | Provepar</title>
-  <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="manifest" href="./manifest.webmanifest?v=5">
+  <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Provepar">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-  <link rel="stylesheet" href="./estilos.css?v=4">
+  <link rel="stylesheet" href="./estilos.css?v=5">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="./app.js?v=4" type="module"></script>
+  <script src="./app.js?v=5" type="module"></script>
 </head>
 <body>
   <div class="app">
     <header class="barra">
-      <img src="./icon-192.png" alt="" width="36" height="36">
-      <div class="marca"><strong>Provepar</strong><span>Control de asistencia</span></div>
+      <img class="logo" src="./logo-provepar.png" alt="Provepar · Proveedores del Paraguay" width="640" height="220">
       <time id="reloj" class="reloj"></time>
     </header>
+    <div class="cinta" aria-hidden="true"><span></span><span></span></div>
 
     <ol class="pasos" id="pasos" hidden aria-label="Progreso">
       <li data-paso="ubicacion"><span>1</span>Ubicación</li>
@@ -29,8 +37,10 @@
     <!-- 1. Ingreso -->
     <section class="pantalla" id="p-ingreso">
       <div class="hero">
-        <p class="fecha" id="fecha"></p>
+        <img class="hero-p" src="./isotipo.png" alt="" aria-hidden="true">
+        <p class="hero-titulo">Control de asistencia</p>
         <p class="hora-grande" id="hora-grande"></p>
+        <p class="fecha" id="fecha"></p>
       </div>
       <form id="ingreso" class="tarjeta" novalidate onsubmit="return false">
         <h1>Marcá tu asistencia</h1>
@@ -45,6 +55,14 @@
         <button class="primario" id="btn-ingresar">Ingresar</button>
         <p class="mensaje" id="msg-ingreso" role="alert"></p>
       </form>
+      <div class="instalar" id="instalar" hidden>
+        <img src="./icon-192.png" alt="" width="44" height="44">
+        <div>
+          <strong>Instalá la app</strong>
+          <span id="instalar-texto">Tenela en tu pantalla de inicio.</span>
+        </div>
+        <button class="btn-instalar" id="btn-instalar">Instalar</button>
+      </div>
     </section>
 
     <!-- 2. Tipo -->
@@ -156,15 +174,28 @@
 
     <!-- 6. Listo -->
     <section class="pantalla" id="p-listo" hidden>
-      <div class="listo">
+      <div class="listo" id="listo">
         <svg class="check" viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="24"/><path d="M15 27l7 7 15-16"/></svg>
         <h1 id="listo-titulo">Entrada registrada</h1>
         <p class="listo-hora" id="listo-hora"></p>
         <p class="sub" id="listo-detalle"></p>
         <p class="alerta" id="listo-obs" hidden></p>
         <button class="primario" id="terminar">Listo</button>
+        <img class="listo-logo" src="./logo-provepar.png" alt="Provepar">
       </div>
     </section>
+  </div>
+
+  <div class="hoja-ios" id="hoja-ios" hidden>
+    <div class="hoja">
+      <strong>Instalar en iPhone</strong>
+      <ol>
+        <li>Abrí esta página en <b>Safari</b>.</li>
+        <li>Tocá <b>Compartir</b> <svg viewBox="0 0 24 24" class="ico-compartir"><path d="M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg> en la barra de abajo.</li>
+        <li>Elegí <b>Agregar a pantalla de inicio</b> y después <b>Agregar</b>.</li>
+      </ol>
+      <button class="primario" id="cerrar-ios">Entendido</button>
+    </div>
   </div>
 </body>
 </html>
