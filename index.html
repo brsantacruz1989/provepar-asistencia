@@ -8,9 +8,9 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-  <link rel="stylesheet" href="./estilos.css">
+  <link rel="stylesheet" href="./estilos.css?v=4">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="./app.js" type="module"></script>
+  <script src="./app.js?v=4" type="module"></script>
 </head>
 <body>
   <div class="app">
@@ -32,7 +32,7 @@
         <p class="fecha" id="fecha"></p>
         <p class="hora-grande" id="hora-grande"></p>
       </div>
-      <form id="ingreso" class="tarjeta" novalidate>
+      <form id="ingreso" class="tarjeta" novalidate onsubmit="return false">
         <h1>Marcá tu asistencia</h1>
         <div id="demo" class="aviso" hidden>Demo local: CI 00000001 o 00000002, PIN 123456. No se guarda en la planilla.</div>
         <label for="ci">Cédula de identidad</label>

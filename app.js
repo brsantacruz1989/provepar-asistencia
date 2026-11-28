@@ -1,4 +1,13 @@
-import { ENDPOINT } from "./config.js";
+import { ENDPOINT } from "./config.js?v=4";
+
+// Si el navegador mezcla una pagina vieja con este codigo, recargar una vez sin cache.
+if (!document.getElementById("p-ingreso")) {
+  let recargado = false;
+  try { recargado = sessionStorage.getItem("provepar-recarga") === "1"; sessionStorage.setItem("provepar-recarga", "1"); } catch { /* opcional */ }
+  if (!recargado) location.replace(location.pathname + "?v=" + Date.now());
+  throw new Error("Version vieja de la pagina");
+}
+try { sessionStorage.removeItem("provepar-recarga"); } catch { /* opcional */ }
 
 const $ = (id) => document.getElementById(id);
 const demo = ["localhost", "127.0.0.1"].includes(location.hostname) &&

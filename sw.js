@@ -1,4 +1,4 @@
-const CACHE = "provepar-asistencia-v3";
+const CACHE = "provepar-asistencia-v4";
 const ARCHIVOS = ["./", "./index.html", "./estilos.css", "./app.js", "./config.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (evento) => {
