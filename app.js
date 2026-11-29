@@ -1,4 +1,4 @@
-import { ENDPOINT } from "./config.js?v=7";
+import { ENDPOINT } from "./config.js?v=8";
 
 // Si el navegador mezcla una pagina vieja con este codigo, recargar una vez sin cache.
 if (!document.getElementById("p-ingreso")) {
@@ -13,8 +13,9 @@ const $ = (id) => document.getElementById(id);
 const demo = ["localhost", "127.0.0.1"].includes(location.hostname) &&
   new URLSearchParams(location.search).get("demo") === "1";
 const marcasDemo = new Map();
-const PANTALLAS = ["ingreso", "tipo", "ubicacion", "camara", "confirmar", "listo"];
+const PANTALLAS = ["ingreso", "permisos", "tipo", "ubicacion", "camara", "confirmar", "listo"];
 const ZONA = "America/Asuncion";
+const PRECISION_MAX = 150;   // metros: con menos precisión no se deja marcar
 
 const estado = {
   credenciales: null, empleado: null, tipo: null,
@@ -147,7 +148,8 @@ $("ingreso").addEventListener("submit", async (e) => {
     estado.credenciales = { ci, pin };
     estado.empleado = r.empleado;
     $("pin").value = "";
-    mostrarTipo(r);
+    if (await verificarPermisos()) mostrarTipo(r);
+    else estado.pendiente = r;
   } catch (error) {
     msg.textContent = error.message;
     $("pin").value = "";
@@ -155,6 +157,73 @@ $("ingreso").addEventListener("submit", async (e) => {
   } finally {
     cargando(boton, false, "Ingresar");
   }
+});
+
+// ---------------------------------------------------------------- 1b. Permisos
+
+const esIosPerm = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+function permEstado(cual, est, texto) {
+  $("perm-" + cual).dataset.estado = est;
+  $("perm-" + cual + "-txt").textContent = texto;
+}
+
+function pedirUbicacion() {
+  return new Promise((ok) => {
+    if (!navigator.geolocation) return ok({ ok: false, texto: "Este navegador no da la ubicación. Usá Chrome o Safari actualizados." });
+    navigator.geolocation.getCurrentPosition(
+      () => ok({ ok: true }),
+      (e) => ok({ ok: false, texto: e.code === 1 ? "Bloqueada. Hay que permitirla en el navegador." : "El GPS está apagado o sin señal. Encendé la ubicación del celular." }),
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+  });
+}
+
+async function pedirCamara() {
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw Object.assign(new Error(), { name: "NotSupportedError" });
+    const f = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
+    f.getTracks().forEach((t) => t.stop());
+    return { ok: true };
+  } catch (e) {
+    const texto = e.name === "NotAllowedError" || e.name === "SecurityError" ? "Bloqueada. Hay que permitirla en el navegador."
+      : e.name === "NotFoundError" || e.name === "OverconstrainedError" ? "No encontramos una cámara en este dispositivo."
+      : e.name === "NotReadableError" ? "Otra app está usando la cámara. Cerrala y volvé a intentar."
+      : "Este navegador no permite usar la cámara. Usá Chrome o Safari actualizados.";
+    return { ok: false, texto };
+  }
+}
+
+/** Pide ubicación y cámara antes de dejar marcar. Devuelve true solo si están las dos. */
+async function verificarPermisos() {
+  if (demo) return true;
+  ir("permisos");
+  $("perm-ayuda").hidden = true;
+  $("perm-reintentar").hidden = true;
+  $("perm-aviso").hidden = false;
+  permEstado("ubicacion", "pendiente", "Pidiendo permiso…");
+  permEstado("camara", "pendiente", "Esperando…");
+  const u = await pedirUbicacion();
+  permEstado("ubicacion", u.ok ? "ok" : "error", u.ok ? "Permitida" : u.texto);
+  permEstado("camara", "pendiente", "Pidiendo permiso…");
+  const c = await pedirCamara();
+  permEstado("camara", c.ok ? "ok" : "error", c.ok ? "Permitida" : c.texto);
+  if (u.ok && c.ok) return true;
+  $("perm-aviso").hidden = true;
+  $("perm-ayuda").hidden = false;
+  $("perm-pasos-ios").hidden = !esIosPerm;
+  $("perm-pasos-android").hidden = esIosPerm;
+  $("perm-reintentar").hidden = false;
+  vibrar(150);
+  return false;
+}
+
+$("perm-reintentar").addEventListener("click", async () => {
+  if (await verificarPermisos() && estado.pendiente) { const r = estado.pendiente; estado.pendiente = null; mostrarTipo(r); }
+});
+$("perm-salir").addEventListener("click", () => salir());
+// Si vuelve a la app después de cambiar los permisos en Ajustes, se revisa solo.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && !$("p-permisos").hidden && estado.pendiente) $("perm-reintentar").click();
 });
 
 // ---------------------------------------------------------------- 2. Tipo
@@ -181,7 +250,7 @@ $("salir").addEventListener("click", () => salir());
 document.querySelectorAll("[data-atras]").forEach((b) => b.addEventListener("click", () => ir(b.dataset.atras)));
 
 function salir() {
-  estado.credenciales = estado.empleado = estado.tipo = estado.posicion = estado.foto = estado.solicitud = null;
+  estado.credenciales = estado.empleado = estado.tipo = estado.posicion = estado.foto = estado.solicitud = estado.pendiente = null;
   $("msg-registro").textContent = "";
   ir("ingreso");
 }
@@ -218,7 +287,10 @@ function iniciarGps() {
   if (!navigator.geolocation) return gpsFallo({ code: 2 });
   detenerGps();
   vigilancia = navigator.geolocation.watchPosition(recibirPosicion, gpsFallo, { enableHighAccuracy: true, maximumAge: 0, timeout: 25000 });
-  plazo = setTimeout(() => { if (!estado.posicion) gpsFallo({ code: 3 }); }, 30000);
+  plazo = setTimeout(() => {
+    if (!estado.posicion) gpsFallo({ code: 3 });
+    else if (estado.posicion.precision > PRECISION_MAX) vibrar(120);
+  }, 30000);
 }
 
 function detenerGps() {
@@ -251,11 +323,12 @@ function pintarPosicion(p) {
       mapa.setView([p.lat, p.lng], p.precision > 150 ? 16 : 18, { animate: false });
     }, 300);
   }
+  const suficiente = p.precision <= PRECISION_MAX;
   if (p.precision <= 50) gpsEstado("bien", "Ubicación encontrada", `Precisión de ${p.precision} m`);
-  else if (p.precision <= 150) gpsEstado("regular", "Ubicación aproximada", `Precisión de ${p.precision} m. Si podés, acercate a una ventana.`);
-  else gpsEstado("regular", "Señal GPS débil", `Precisión de ${p.precision} m. Esperá unos segundos o salí al exterior.`);
-  $("gps-ok").disabled = false;
-  $("gps-reintentar").hidden = true;
+  else if (suficiente) gpsEstado("regular", "Ubicación aproximada", `Precisión de ${p.precision} m. Si podés, acercate a una ventana.`);
+  else gpsEstado("error", "Esperando mejor señal GPS…", `Precisión de ${p.precision} m. Hace falta ${PRECISION_MAX} m o menos: salí al exterior o acercate a una ventana.`);
+  $("gps-ok").disabled = !suficiente;
+  $("gps-reintentar").hidden = suficiente;
 }
 
 function gpsFallo({ code }) {
@@ -275,7 +348,10 @@ function gpsFallo({ code }) {
 }
 
 $("gps-reintentar").addEventListener("click", iniciarGps);
-$("gps-ok").addEventListener("click", () => { vibrar(); ir("camara"); });
+$("gps-ok").addEventListener("click", () => {
+  if (!estado.posicion || estado.posicion.precision > PRECISION_MAX) return;
+  vibrar(); ir("camara");
+});
 
 // ---------------------------------------------------------------- 4. Cámara
 
@@ -317,6 +393,11 @@ $("cam-reintentar").addEventListener("click", iniciarCamara);
 $("girar").addEventListener("click", () => { frontal = !frontal; iniciarCamara(); });
 
 $("disparar").addEventListener("click", async () => {
+  if (!demo && !(flujo && video.videoWidth)) {
+    $("cam-error").hidden = false;
+    vibrar(120);
+    return;
+  }
   vibrar(40);
   $("flash").classList.remove("on");
   void $("flash").offsetWidth;
