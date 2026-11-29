@@ -138,6 +138,10 @@ const ops = {
     if (nuevo) {
       if (db.personas.some((p) => p.ci === ci)) throw new Error("Ya existe un empleado con la CI " + ci + ".");
       db.personas.push({ ci, nombre: d.nombre.trim(), cargo: d.cargo, telefono: d.telefono, ingreso: d.ingreso, direccion: d.direccion, contacto: d.contacto, observacion: d.observacion, activo: true, tienePin: true });
+      if (d.sitio) {
+        const l = db.lugares.find((x) => x.nombre === d.sitio);
+        db.asignaciones.push({ fila: db.asignaciones.length + 2, ci, sitio: d.sitio, cliente: l.cliente, dias: d.dias, entrada: d.entrada, salida: d.salida, activo: true });
+      }
     } else {
       const p = db.personas.find((x) => x.ci === ci);
       Object.assign(p, { nombre: d.nombre.trim(), cargo: d.cargo, telefono: d.telefono, ingreso: d.ingreso, direccion: d.direccion, contacto: d.contacto, observacion: d.observacion, activo: d.activo !== false });
@@ -150,6 +154,7 @@ const ops = {
     db.asignaciones.push({ fila: db.asignaciones.length + 2, ci: a.ci, sitio: a.sitio, cliente: l.cliente, dias: a.dias, entrada: a.entrada, salida: a.salida, activo: true });
     return {};
   },
+  editarAsignacion: ({ asignacion: a }) => { Object.assign(db.asignaciones.find((x) => x.fila === a.fila), { dias: a.dias, entrada: a.entrada, salida: a.salida }); return {}; },
   quitarAsignacion: ({ fila }) => { db.asignaciones.find((a) => a.fila === fila).activo = false; return {}; },
   lugares: () => ({ lugares: db.lugares.map((l) => ({ ...l, personas: db.asignaciones.filter((a) => a.activo && a.sitio === l.nombre)
     .map((a) => ({ ci: a.ci, nombre: db.personas.find((p) => p.ci === a.ci).nombre, dias: a.dias, entrada: a.entrada, salida: a.salida })) }))
@@ -191,13 +196,15 @@ const ops = {
     db.personas.filter((p) => p.activo && (!ci || p.ci === ci)).forEach((p) => {
       for (let iso = desde; iso <= hasta && iso <= hoy; iso = sumarDias(iso, 1)) {
         if (con.has(iso + "|" + p.ci)) continue;
+        if (p.ingreso && iso < p.ingreso) continue;
         const e = esperada(p.ci, iso);
         if (!e.trabaja) continue;
         if (iso === hoy && (!e.entrada || ahoraMin() <= min(e.entrada) + TOLERANCIA)) continue;
         detalle.push({ fecha: iso, ci: p.ci, nombre: p.nombre, entrada: "", salida: "", esperada: e.entrada, horas: 0, marcaciones: 0, fuera: 0, tarde: 0, lugares: e.lugares, obs: "No marcó", tipo: "ausencia" });
       }
     });
-    const filtradas = detalle.filter((d) => !lugar || d.lugares.includes(lugar))
+    const delLugar = new Set(db.asignaciones.filter((a) => a.activo && a.sitio === lugar).map((a) => a.ci));
+    const filtradas = detalle.filter((d) => !lugar || delLugar.has(d.ci) || d.lugares.includes(lugar))
       .sort((a, b) => b.fecha.localeCompare(a.fecha) || a.nombre.localeCompare(b.nombre));
     const tot = {};
     filtradas.forEach((d) => {
@@ -205,8 +212,9 @@ const ops = {
       if (d.tipo === "ausencia") { t.ausencias++; return; }
       t.dias++; t.horas += d.horas; t.fuera += d.fuera; if (d.tarde) { t.tardanzas++; t.minutosTarde += d.tarde; }
     });
-    return { desde, hasta, detalle: filtradas, totales: Object.values(tot).map((t) => ({ ...t, horas: Math.round(t.horas * 100) / 100 })).sort((a, b) => a.nombre.localeCompare(b.nombre)),
-      fuera: marcas.filter((m) => m.enSitio === "NO" && m.fecha >= desde && (!lugar || m.sitio === lugar)).reverse() };
+    const marcaciones = marcas.filter((m) => m.fecha >= desde && (!lugar || m.sitio === lugar || delLugar.has(m.ci))).reverse();
+    return { desde, hasta, lugar: lugar || "", marcaciones, detalle: filtradas, totales: Object.values(tot).map((t) => ({ ...t, horas: Math.round(t.horas * 100) / 100 })).sort((a, b) => a.nombre.localeCompare(b.nombre)),
+      fuera: marcaciones.filter((m) => m.enSitio === "NO") };
   },
   foto: () => ({ foto: "data:image/svg+xml;charset=utf-8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="480" height="640"><rect width="100%" height="100%" fill="#EEEFFA"/><text x="50%" y="50%" font-family="Poppins,Arial" font-size="22" fill="#3F4093" text-anchor="middle">Foto de ejemplo</text></svg>') }),
 };

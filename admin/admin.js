@@ -420,7 +420,7 @@ async function vistaPersonas() {
   pintar();
   return h("div", { style: "display:contents" },
     h("div", { class: "barra-herr" }, buscar, seg, h("span", { style: "flex:1" }),
-      h("button", { class: "btn prim", onclick: () => formPersona(null) }, ic("mas"), "Nueva persona")),
+      h("button", { class: "btn prim", onclick: () => formPersona(null, r.lugares) }, ic("mas"), "Nueva persona")),
     tarjeta("Listado", cuenta, caja));
 }
 
@@ -434,15 +434,15 @@ async function vistaFicha(ci) {
     { t: "Cliente", v: (a) => a.cliente || "—" },
     { t: "Días", v: (a) => a.dias || "—" },
     { t: "Horario", v: (a) => a.entrada ? `${a.entrada}${a.salida ? " a " + a.salida : ""}` : "—" },
-    { t: "", v: (a) => h("button", { class: "btn chico peligro", onclick: async (ev) => {
+    { t: "", v: (a) => h("div", { class: "etiquetas" }, h("button", { class: "btn chico sec", onclick: () => formAsignacion(p, a) }, ic("editar"), "Horario"), h("button", { class: "btn chico peligro", onclick: async (ev) => {
       if (!confirm(`¿Quitar ${a.sitio} de ${p.nombre}?`)) return;
       const ok = await conEspera(ev.currentTarget, () => api("quitarAsignacion", { fila: a.fila, ci: p.ci, sitio: a.sitio }));
       if (ok) { aviso("Lugar quitado."); enrutar(); }
-    } }, ic("quitar"), "Quitar") },
+    } }, ic("quitar"), "Quitar")) },
   ], r.asignaciones, { vacio: "Todavía no tiene lugares asignados." });
 
   const selLugar = h("select", {}, h("option", { value: "", text: "Elegí un lugar…" }), r.lugares.map((l) => h("option", { value: l.nombre, text: l.cliente ? `${l.nombre} (${l.cliente})` : l.nombre })));
-  const selDias = h("select", {}, ["Lun a Vie", "Lun a Sáb", "Lun a Dom", "Sáb y Dom", "Según turno"].map((d) => h("option", { value: d, text: d, selected: d === "Lun a Sáb" })));
+  const selDias = selectDias();
   const entrada = h("input", { type: "time", value: "07:00" });
   const salida = h("input", { type: "time", value: "16:00" });
   const btnAsig = h("button", { class: "btn prim", onclick: async (ev) => {
@@ -513,7 +513,10 @@ async function verMapaPersona(p) {
   setTimeout(() => { mapa.invalidateSize(); cargar(); }, 80);
 }
 
-function formPersona(p) {
+const DIAS_OPCIONES = ["Lun a Vie", "Lun a Sáb", "Lun a Dom", "Sáb y Dom", "Según turno"];
+const selectDias = (valor = "Lun a Sáb") => h("select", {}, DIAS_OPCIONES.map((d) => h("option", { value: d, text: d, selected: d === valor })));
+
+function formPersona(p, lugares = []) {
   const nuevo = !p;
   p = p || { activo: true };
   const f = {
@@ -521,31 +524,55 @@ function formPersona(p) {
     nombre: h("input", { value: p.nombre || "", placeholder: "Nombre y apellido" }),
     cargo: h("input", { value: p.cargo || "", placeholder: "Ej. Limpiadora" }),
     telefono: h("input", { value: p.telefono || "", type: "tel", placeholder: "09xx xxx xxx" }),
-    ingreso: h("input", { value: p.ingreso || "", type: "date" }),
+    ingreso: h("input", { value: p.ingreso || (nuevo ? hoyIso() : ""), type: "date" }),
     direccion: h("input", { value: p.direccion || "" }),
     contacto: h("input", { value: p.contacto || "", placeholder: "Nombre y teléfono" }),
     observacion: h("textarea", { value: p.observacion || "" }),
     pin: h("input", { inputmode: "numeric", maxlength: 8, placeholder: "Vacío = se genera uno" }),
     activo: h("input", { type: "checkbox", checked: p.activo !== false }),
+    sitio: h("select", {}, h("option", { value: "", text: "Sin lugar por ahora" }), lugares.map((l) => h("option", { value: l.nombre, text: l.cliente ? `${l.nombre} (${l.cliente})` : l.nombre }))),
+    dias: selectDias(),
+    entrada: h("input", { type: "time", value: "07:00" }),
+    salida: h("input", { type: "time", value: "16:00" }),
   };
+  const seccion = (t, primera) => h("h3", { class: "ancho", style: primera ? "" : "margin-top:6px;padding-top:12px;border-top:1px solid var(--borde)", text: t });
   const cuerpo = h("div", { class: "grilla" },
+    nuevo ? seccion("Datos personales", true) : null,
     campo("Cédula de identidad", f.ci, nuevo ? "Con o sin puntos." : "La cédula no se puede cambiar."),
     campo("Nombre completo", f.nombre),
     campo("Cargo", f.cargo), campo("Teléfono", f.telefono),
-    campo("Fecha de ingreso", f.ingreso), campo("Dirección", f.direccion),
+    campo("Fecha de ingreso", f.ingreso, "Las ausencias se cuentan desde esta fecha."), campo("Dirección", f.direccion),
     campo("Contacto de emergencia", f.contacto, "", "ancho"),
     campo("Observación", f.observacion, "", "ancho"),
+    nuevo ? seccion("Lugar de trabajo y horario") : null,
+    nuevo ? campo("Lugar", f.sitio, lugares.length ? "Después se pueden agregar más lugares desde su ficha." : "Todavía no hay lugares: crealos en Lugares.", "ancho") : null,
+    nuevo ? campo("Días", f.dias) : null,
+    nuevo ? h("div", { class: "grilla", style: "gap:10px" }, campo("Entrada", f.entrada), campo("Salida", f.salida)) : null,
+    nuevo ? seccion("Acceso para marcar") : null,
     nuevo ? campo("PIN para marcar", f.pin, "De 4 a 8 números. Se muestra una sola vez al guardar.") : null,
     !nuevo ? h("label", { class: "interruptor ancho" }, f.activo, "Activo (si lo desmarcás, queda de baja y no puede marcar)") : null);
   const guardar = h("button", { class: "btn prim", text: nuevo ? "Crear persona" : "Guardar cambios", onclick: async (ev) => {
     const datos = { ci: f.ci.value, nombre: f.nombre.value, cargo: f.cargo.value, telefono: f.telefono.value, ingreso: f.ingreso.value,
-      direccion: f.direccion.value, contacto: f.contacto.value, observacion: f.observacion.value, activo: f.activo.checked, pin: f.pin.value };
+      direccion: f.direccion.value, contacto: f.contacto.value, observacion: f.observacion.value, activo: f.activo.checked, pin: f.pin.value,
+      sitio: f.sitio.value, dias: f.dias.value, entrada: f.sitio.value ? f.entrada.value : "", salida: f.sitio.value ? f.salida.value : "" };
     const r = await conEspera(ev.currentTarget, () => api("guardarPersona", { nuevo, persona: datos }));
     if (!r) return;
     if (r.pin) mostrarPin(datos.nombre, r.ci, r.pin, () => { location.hash = `#/personas/${encodeURIComponent(r.ci)}`; enrutar(); });
     else { $("#modal").close(); aviso("Cambios guardados."); enrutar(); }
   } });
   abrirModal(nuevo ? "Nueva persona" : `Editar · ${p.nombre}`, cuerpo, [h("button", { class: "btn sec", text: "Cancelar", onclick: () => $("#modal").close() }), guardar]);
+}
+
+function formAsignacion(p, a) {
+  const dias = selectDias(a.dias || "Lun a Sáb");
+  const entrada = h("input", { type: "time", value: a.entrada || "" });
+  const salida = h("input", { type: "time", value: a.salida || "" });
+  const guardar = h("button", { class: "btn prim", text: "Guardar horario", onclick: async (ev) => {
+    const r = await conEspera(ev.currentTarget, () => api("editarAsignacion", { asignacion: { fila: a.fila, ci: p.ci, sitio: a.sitio, dias: dias.value, entrada: entrada.value, salida: salida.value } }));
+    if (r) { $("#modal").close(); aviso("Horario actualizado."); enrutar(); }
+  } });
+  abrirModal(`Horario · ${a.sitio}`, h("div", { class: "grilla" }, campo("Días", dias, "", "ancho"), campo("Entrada", entrada), campo("Salida", salida)),
+    [h("button", { class: "btn sec", text: "Cancelar", onclick: () => $("#modal").close() }), guardar]);
 }
 
 function formPin(p) {
@@ -758,13 +785,20 @@ async function vistaReportes() {
         { t: "", v: (m) => h("div", { class: "etiquetas" }, m.foto ? h("button", { class: "btn chico sec", onclick: () => verFoto(m.fotoUrl, m.nombre) }, ic("foto"), "Foto") : null,
           m.lat != null ? h("a", { class: "btn chico sec", href: `https://maps.google.com/?q=${m.lat},${m.lng}`, target: "_blank", rel: "noopener" }, ic("mapa"), "Mapa") : null) },
       ], datos.fuera, { vacio: "Ninguna marca fuera de lugar en el período." }),
+      marcas: () => tabla([
+        { t: "Fecha", v: (m) => fmtFecha(m.fecha) }, { t: "Hora", v: (m) => m.hora }, { t: "Persona", v: (m) => personaCelda(m.nombre, `CI ${m.ci}`) },
+        { t: "Tipo", v: (m) => h("b", { text: m.tipo }) }, { t: "Lugar", v: (m) => m.sitio || "—" },
+        { t: "Ubicación", v: (m) => h("div", { class: "etiquetas" }, chipEnLugar(m.enSitio), m.distancia != null && m.enSitio === "NO" ? h("small", { class: "muted", text: `${m.distancia} m` }) : null) },
+        { t: "", v: (m) => h("div", { class: "etiquetas" }, m.foto ? h("button", { class: "btn chico sec", onclick: () => verFoto(m.fotoUrl, m.nombre) }, ic("foto"), "Foto") : null,
+          m.lat != null ? h("a", { class: "btn chico sec", href: `https://maps.google.com/?q=${m.lat},${m.lng}`, target: "_blank", rel: "noopener" }, ic("mapa"), "Mapa") : null) },
+      ], datos.marcaciones.slice(0, 500), { vacio: "Sin marcaciones en el período." }),
     };
-    const tabs = h("div", { class: "pestanas" }, [["persona", "Por persona"], ["dia", "Detalle por día"], ["fuera", `Fuera de lugar (${datos.fuera.length})`]].map(([v, t]) =>
+    const tabs = h("div", { class: "pestanas" }, [["persona", "Por persona"], ["dia", "Detalle por día"], ["marcas", `Marcaciones (${datos.marcaciones.length})`], ["fuera", `Fuera de lugar (${datos.fuera.length})`]].map(([v, t]) =>
       h("button", { class: v === pestana ? "activo" : null, text: t, onclick: () => { pestana = v; pintar(); } })));
     const rango = datos.desde === datos.hasta ? fmtFecha(datos.desde) : `${fmtFecha(datos.desde)} al ${fmtFecha(datos.hasta)}`;
     resultado.replaceChildren(
-      h("div", { class: "cab" }, h("h2", { text: `Reporte · ${rango}` }),
-        h("button", { class: "btn sec chico", onclick: exportar }, ic("descargar"), "Excel (CSV)"),
+      h("div", { class: "cab" }, h("h2", { text: `Reporte${datos.lugar ? " · " + datos.lugar : ""} · ${rango}` }),
+        h("button", { class: "btn prim chico", onclick: (ev) => exportar(ev.currentTarget) }, ic("descargar"), "Descargar Excel"),
         h("button", { class: "btn sec chico ocultar-movil", onclick: () => print() }, ic("imprimir"), "Imprimir")),
       h("div", { class: "kpis", style: "padding:16px 18px" },
         kpi("Horas trabajadas", fmtHoras(suma("horas"))), kpi("Días trabajados", suma("dias")),
@@ -774,20 +808,11 @@ async function vistaReportes() {
       tabs, vistas[pestana]());
   };
 
-  const exportar = () => {
-    const filas = pestana === "persona"
-      ? [["CI", "Persona", "Días trabajados", "Horas", "Llegadas tarde", "Minutos tarde", "Ausencias", "Marcas fuera de lugar"],
-        ...datos.totales.map((t) => [t.ci, t.nombre, t.dias, String(t.horas).replace(".", ","), t.tardanzas, t.minutosTarde, t.ausencias, t.fuera])]
-      : pestana === "dia"
-        ? [["Fecha", "CI", "Persona", "Entrada", "Entrada esperada", "Salida", "Horas", "Minutos tarde", "Ausente", "Fuera de lugar", "Lugares", "Observación"],
-          ...datos.detalle.map((d) => [d.fecha.split("-").reverse().join("/"), d.ci, d.nombre, d.entrada, d.esperada, d.salida, String(d.horas).replace(".", ","),
-            d.tarde || "", d.tipo === "ausencia" ? "SI" : "", d.fuera || "", d.lugares.join(", "), d.obs])]
-        : [["Fecha", "Hora", "CI", "Persona", "Tipo", "Lugar más cercano", "Distancia (m)", "Latitud", "Longitud", "Observación"],
-          ...datos.fuera.map((m) => [m.fecha.split("-").reverse().join("/"), m.hora, m.ci, m.nombre, m.tipo, m.sitio, m.distancia ?? "", m.lat ?? "", m.lng ?? "", m.obs])];
-    const celda = (v) => { const s = String(v ?? ""); return /[";\n]/.test(s) || /^[=+\-@]/.test(s) ? `"${(/^[=+\-@]/.test(s) ? "'" : "") + s.replace(/"/g, '""')}"` : s; };
-    const csv = "﻿" + filas.map((f) => f.map(celda).join(";")).join("\r\n");
-    const a = h("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })), download: `provepar-${pestana}-${datos.desde}-a-${datos.hasta}.csv` });
-    document.body.append(a); a.click(); a.remove();
+  const exportar = async (boton) => {
+    boton.disabled = true;
+    try {
+      await descargarExcel(datos);
+    } catch (e) { aviso(e.message, true); } finally { boton.disabled = false; }
   };
 
   const btn = h("button", { class: "btn prim", text: "Generar", onclick: (e) => generar(e.currentTarget) });
@@ -796,6 +821,55 @@ async function vistaReportes() {
     h("section", { class: "tarjeta" }, h("div", { class: "filtros" },
       campo("Período", f.periodo), campo("Desde", f.desde), campo("Hasta", f.hasta), campo("Persona", f.ci), campo("Lugar", f.lugar), btn)),
     resultado);
+}
+
+// ------------------------------------------------------------------ Excel
+
+function cargarScript(src) {
+  return new Promise((ok, mal) => {
+    const sc = document.createElement("script");
+    sc.src = src; sc.onload = ok; sc.onerror = () => mal(new Error("No se pudo cargar el generador de Excel. Revisá la conexión."));
+    document.head.append(sc);
+  });
+}
+
+/** Excel con cuatro hojas: por persona, por día, todas las marcaciones y fuera de lugar. */
+async function descargarExcel(datos) {
+  if (!window.XLSX) await cargarScript("https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js");
+  const X = window.XLSX;
+  const fecha = (iso) => { if (!iso) return ""; const [y, m, d] = iso.split("-").map(Number); return { t: "n", v: (Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000, z: "dd/mm/yyyy" }; };
+  const hora = (hm) => { if (!hm) return ""; const [hh, mm] = hm.split(":").map(Number); return { t: "n", v: (hh * 60 + mm) / 1440, z: "hh:mm" }; };
+  const num = (v, z = "0") => v === "" || v == null ? "" : { t: "n", v: Number(v), z };
+  const texto = (v) => ({ t: "s", v: String(v ?? "") });
+  const hoja = (encabezados, filas, anchos) => {
+    const ws = X.utils.aoa_to_sheet([encabezados, ...filas.map((f) => f.map((c) => (c && typeof c === "object") ? c : texto(c)))]);
+    ws["!cols"] = anchos.map((w) => ({ wch: w }));
+    if (filas.length) ws["!autofilter"] = { ref: X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: filas.length, c: encabezados.length - 1 } }) };
+    return ws;
+  };
+  const libro = X.utils.book_new();
+  X.utils.book_append_sheet(libro, hoja(
+    ["CI", "Persona", "Días trabajados", "Horas", "Llegadas tarde", "Minutos tarde", "Ausencias", "Marcas fuera de lugar"],
+    datos.totales.map((t) => [t.ci, t.nombre, num(t.dias), num(t.horas, "0.00"), num(t.tardanzas), num(t.minutosTarde), num(t.ausencias), num(t.fuera)]),
+    [12, 30, 15, 10, 14, 14, 11, 20]), "Por persona");
+  X.utils.book_append_sheet(libro, hoja(
+    ["Fecha", "CI", "Persona", "Entrada", "Entrada esperada", "Salida", "Horas", "Minutos tarde", "Ausente", "Marcas fuera de lugar", "Lugares", "Observación"],
+    datos.detalle.map((d) => [fecha(d.fecha), d.ci, d.nombre, hora(d.entrada), hora(d.esperada), hora(d.salida), d.tipo === "ausencia" ? "" : num(d.horas, "0.00"),
+      d.tarde ? num(d.tarde) : "", d.tipo === "ausencia" ? "SI" : "", d.fuera ? num(d.fuera) : "", d.lugares.join(", "), d.obs]),
+    [12, 12, 30, 9, 16, 9, 8, 13, 9, 20, 30, 40]), "Por día");
+  X.utils.book_append_sheet(libro, hoja(
+    ["Fecha", "Hora", "CI", "Persona", "Tipo", "Lugar", "En su lugar", "Distancia (m)", "Precisión GPS (m)", "Foto", "Latitud", "Longitud", "Mapa", "Observación"],
+    datos.marcaciones.slice().reverse().map((m) => [fecha(m.fecha), hora(m.hora), m.ci, m.nombre, m.tipo, m.sitio, m.enSitio === "SI" ? "SI" : m.enSitio === "NO" ? "NO" : "",
+      num(m.distancia), num(m.precision), m.foto ? "SI" : "NO", num(m.lat, "0.000000"), num(m.lng, "0.000000"),
+      m.lat != null ? `https://maps.google.com/?q=${m.lat},${m.lng}` : "", m.obs]),
+    [12, 8, 12, 30, 9, 24, 12, 13, 16, 6, 12, 12, 42, 40]), "Marcaciones");
+  X.utils.book_append_sheet(libro, hoja(
+    ["Fecha", "Hora", "CI", "Persona", "Tipo", "Lugar más cercano", "Distancia (m)", "Latitud", "Longitud", "Observación"],
+    datos.fuera.slice().reverse().map((m) => [fecha(m.fecha), hora(m.hora), m.ci, m.nombre, m.tipo, m.sitio, num(m.distancia), num(m.lat, "0.000000"), num(m.lng, "0.000000"), m.obs]),
+    [12, 8, 12, 30, 9, 24, 13, 12, 12, 40]), "Fuera de lugar");
+  const limpio = (t) => String(t).replace(/[\\/:*?"<>|]+/g, " ").trim();
+  const nombre = `Provepar${datos.lugar ? " - " + limpio(datos.lugar) : ""} - ${datos.desde} al ${datos.hasta}.xlsx`;
+  X.writeFile(libro, nombre, { compression: true });
 }
 
 // ------------------------------------------------------------------ arranque
