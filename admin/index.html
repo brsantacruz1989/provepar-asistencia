@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2A2C6B">
+  <meta name="robots" content="noindex">
+  <title>Panel del encargado | Provepar</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="../favicon-32.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <link rel="stylesheet" href="./admin.css?v=1">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="https://accounts.google.com/gsi/client" async></script>
+  <script src="./admin.js?v=1" type="module"></script>
+</head>
+<body>
+  <!-- Ingreso -->
+  <section class="ingreso" id="ingreso" hidden>
+    <div class="ingreso-caja">
+      <img src="../logo-provepar.png" alt="Provepar · Proveedores del Paraguay">
+      <h1>Panel del encargado</h1>
+      <p>Ingresá con tu cuenta de Google autorizada.</p>
+      <div id="boton-google"></div>
+      <div class="ingreso-error" id="ingreso-error" role="alert"></div>
+      <div class="ingreso-pie">Control de asistencia · Provepar</div>
+    </div>
+  </section>
+
+  <!-- Sistema -->
+  <div class="sistema" id="sistema" hidden>
+    <aside class="lateral">
+      <div class="marca">
+        <img src="../isotipo.png" alt="">
+        <div><b>Provepar</b><small>Control de asistencia</small></div>
+      </div>
+      <div class="cinta" aria-hidden="true"><span></span><span></span></div>
+      <nav class="menu" id="menu">
+        <a href="#/inicio" data-ruta="inicio"><svg class="ic" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></svg>Inicio</a>
+        <a href="#/personas" data-ruta="personas"><svg class="ic" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8"/><path d="M18 14.8c1.9.7 3.1 2.4 3.5 5.2"/></svg>Personas</a>
+        <a href="#/lugares" data-ruta="lugares"><svg class="ic" viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>Lugares</a>
+        <a href="#/reportes" data-ruta="reportes"><svg class="ic" viewBox="0 0 24 24"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg>Reportes</a>
+      </nav>
+      <div class="usuario">
+        <span class="avatar" id="u-avatar"></span>
+        <div><b id="u-nombre"></b><small id="u-email"></small></div>
+        <button id="salir" title="Cerrar sesión" aria-label="Cerrar sesión"><svg class="ic" viewBox="0 0 24 24"><path d="M15 4h4v16h-4"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h10"/></svg></button>
+      </div>
+    </aside>
+    <main class="principal">
+      <div class="demo-aviso" id="demo-aviso" hidden>Modo demostración: datos de ejemplo, nada se guarda en la planilla.</div>
+      <header class="superior">
+        <div class="titulo"><h1 id="titulo">Inicio</h1><small id="subtitulo"></small></div>
+        <button class="btn-icono" id="actualizar" title="Actualizar" aria-label="Actualizar"><svg class="ic" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
+        <button class="btn-icono salir-movil" id="salir-movil" title="Cerrar sesión" aria-label="Cerrar sesión" style="display:none"><svg class="ic" viewBox="0 0 24 24"><path d="M15 4h4v16h-4"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h10"/></svg></button>
+      </header>
+      <div class="contenido" id="vista"></div>
+    </main>
+  </div>
+
+  <dialog id="modal"></dialog>
+  <div class="avisos" id="avisos" aria-live="polite"></div>
+</body>
+</html>

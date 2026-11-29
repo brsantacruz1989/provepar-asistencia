@@ -1,0 +1,824 @@
+import { ENDPOINT, ADMIN_CLIENT_ID } from "../config.js";
+import { demoApi } from "./demo.js";
+
+const DEMO = new URLSearchParams(location.search).get("demo") === "1";
+const TZ = "America/Asuncion";
+const CLAVE_SESION = "provepar-admin-sesion";
+
+// ------------------------------------------------------------------ utilidades DOM
+
+const $ = (s) => document.querySelector(s);
+
+/** Crea un elemento. props: class, text, html (solo svg propio), on*, y atributos. Hijos: nodos, textos, arrays o null. */
+function h(tag, props, ...hijos) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "text") el.textContent = v;
+    else if (k === "svg") el.innerHTML = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "value") el.value = v;
+    else if (k === "checked") el.checked = !!v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  agregar(el, hijos);
+  return el;
+}
+function agregar(el, hijos) {
+  for (const c of hijos.flat(9)) {
+    if (c == null || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+}
+
+const ICONOS = {
+  mas: '<path d="M12 5v14M5 12h14"/>',
+  buscar: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+  editar: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/>',
+  llave: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/>',
+  mapa: '<path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/>',
+  foto: '<rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="3.5"/><path d="M8 6l1.5-2h5L16 6"/>',
+  quitar: '<path d="M5 7h14M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  volver: '<path d="M15 5l-7 7 7 7"/>',
+  descargar: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  imprimir: '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
+  gps: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7"/>',
+  cerrar: '<path d="M6 6l12 12M18 6L6 18"/>',
+  link: '<path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/>',
+};
+const ic = (n) => h("span", { svg: `<svg class="ic" viewBox="0 0 24 24">${ICONOS[n]}</svg>`, style: "display:contents" });
+
+function aviso(texto, error = false) {
+  const t = h("div", { class: "toast" + (error ? " error" : ""), role: error ? "alert" : "status", text: texto });
+  $("#avisos").append(t);
+  setTimeout(() => t.remove(), error ? 6000 : 3500);
+}
+
+function iniciales(nombre) {
+  const p = String(nombre || "?").trim().split(/\s+/);
+  return ((p[0] || "")[0] + ((p[1] || "")[0] || "")).toUpperCase();
+}
+
+// ------------------------------------------------------------------ fechas
+
+const hoyIso = () => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date());
+const sumarDias = (iso, n) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const diaSemana = (iso) => new Date(iso + "T12:00:00Z").getUTCDay() || 7; // 1 lunes ... 7 domingo
+const DIAS_CORTOS = ["", "lun", "mar", "mié", "jue", "vie", "sáb", "dom"];
+const fmtFecha = (iso) => iso ? `${DIAS_CORTOS[diaSemana(iso)]} ${iso.slice(8, 10)}/${iso.slice(5, 7)}` : "";
+const fmtFechaLarga = (iso) => new Date(iso + "T12:00:00Z").toLocaleDateString("es-PY", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+function fmtHoras(h) {
+  const min = Math.round((Number(h) || 0) * 60);
+  if (!min) return "0 h";
+  const hh = Math.floor(min / 60), mm = min % 60;
+  return mm ? `${hh} h ${String(mm).padStart(2, "0")}` : `${hh} h`;
+}
+
+// ------------------------------------------------------------------ sesión y API
+
+let sesion = null; // { token, exp, usuario }
+
+function leerSesion() {
+  try {
+    const s = JSON.parse(sessionStorage.getItem(CLAVE_SESION) || "null");
+    if (s && s.token && s.exp * 1000 > Date.now() + 60000) return s;
+  } catch { /* nada */ }
+  return null;
+}
+function guardarSesion(s) {
+  sesion = s;
+  try { s ? sessionStorage.setItem(CLAVE_SESION, JSON.stringify(s)) : sessionStorage.removeItem(CLAVE_SESION); } catch { /* nada */ }
+}
+
+class ErrorSesion extends Error {}
+
+async function api(op, datos = {}) {
+  if (DEMO) return demoApi(op, datos);
+  if (!sesion || sesion.exp * 1000 < Date.now() + 30000) {
+    cerrarSesion("Tu sesión venció. Volvé a ingresar.");
+    throw new ErrorSesion("Sesión vencida.");
+  }
+  let resp;
+  try {
+    resp = await fetch(ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=UTF-8" },
+      credentials: "omit",
+      body: JSON.stringify({ accion: "admin", op, token: sesion.token, ...datos }),
+    });
+  } catch {
+    throw new Error("Sin conexión. Revisá internet y volvé a intentar.");
+  }
+  if (!resp.ok) throw new Error("El servicio no responde. Probá en un momento.");
+  const r = await resp.json().catch(() => { throw new Error("El servicio no responde."); });
+  if (!r.ok) {
+    if (r.sesion) { cerrarSesion(r.error); throw new ErrorSesion(r.error); }
+    throw new Error(r.error || "No se pudo completar la operación.");
+  }
+  return r;
+}
+
+function decodificarJwt(token) {
+  const base = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+  return JSON.parse(decodeURIComponent(escape(atob(base))));
+}
+
+function esperarGoogle() {
+  return new Promise((resolver, rechazar) => {
+    let n = 0;
+    const t = setInterval(() => {
+      if (window.google?.accounts?.id) { clearInterval(t); resolver(); }
+      else if (++n > 100) { clearInterval(t); rechazar(new Error("No cargó el ingreso de Google. Revisá la conexión y recargá.")); }
+    }, 100);
+  });
+}
+
+let googleListo = false;
+async function mostrarIngreso(mensaje = "") {
+  $("#sistema").hidden = true;
+  $("#ingreso").hidden = false;
+  $("#ingreso-error").textContent = mensaje;
+  if (!ADMIN_CLIENT_ID) {
+    $("#ingreso-error").textContent = "Falta configurar el acceso con Google (ADMIN_CLIENT_ID en config.js).";
+    return;
+  }
+  try {
+    await esperarGoogle();
+  } catch (e) { $("#ingreso-error").textContent = e.message; return; }
+  if (!googleListo) {
+    google.accounts.id.initialize({ client_id: ADMIN_CLIENT_ID, callback: alIngresar, auto_select: true, cancel_on_tap_outside: false });
+    googleListo = true;
+  }
+  $("#boton-google").replaceChildren();
+  google.accounts.id.renderButton($("#boton-google"), { theme: "filled_blue", size: "large", shape: "pill", text: "signin_with", locale: "es", width: 280 });
+  if (!mensaje) google.accounts.id.prompt();
+}
+
+async function alIngresar(respuesta) {
+  $("#ingreso-error").textContent = "Verificando…";
+  try {
+    const datos = decodificarJwt(respuesta.credential);
+    guardarSesion({ token: respuesta.credential, exp: datos.exp, usuario: null });
+    const r = await api("sesion");
+    sesion.usuario = r.usuario;
+    guardarSesion(sesion);
+    entrarAlSistema();
+  } catch (e) {
+    if (!(e instanceof ErrorSesion)) $("#ingreso-error").textContent = e.message;
+  }
+}
+
+function cerrarSesion(mensaje = "") {
+  guardarSesion(null);
+  if (window.google?.accounts?.id) google.accounts.id.disableAutoSelect();
+  mostrarIngreso(mensaje);
+}
+
+function entrarAlSistema() {
+  $("#ingreso").hidden = true;
+  $("#sistema").hidden = false;
+  $("#demo-aviso").hidden = !DEMO;
+  const u = sesion.usuario || {};
+  $("#u-nombre").textContent = u.nombre || u.email || "";
+  $("#u-email").textContent = u.email || "";
+  const av = $("#u-avatar");
+  av.replaceChildren(u.foto ? h("img", { src: u.foto, alt: "", referrerpolicy: "no-referrer" }) : iniciales(u.nombre || u.email));
+  if (!location.hash) location.hash = "#/inicio";
+  else enrutar();
+}
+
+// ------------------------------------------------------------------ enrutador
+
+let turno = 0; // descarta respuestas de una pantalla que ya se dejó
+const mapas = [];
+
+function limpiarMapas() { while (mapas.length) mapas.pop().remove(); }
+
+function titulo(t, sub = "") {
+  $("#titulo").textContent = t;
+  $("#subtitulo").textContent = sub;
+  document.title = `${t} | Provepar`;
+}
+
+async function enrutar() {
+  if ($("#sistema").hidden) return;
+  const partes = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+  const ruta = partes[0] || "inicio";
+  document.querySelectorAll("#menu a").forEach((a) => a.classList.toggle("activo", a.dataset.ruta === ruta));
+  const mio = ++turno;
+  limpiarMapas();
+  const vista = $("#vista");
+  vista.replaceChildren(h("div", { class: "cargando", text: "Cargando…" }));
+  const vistas = { inicio: vistaInicio, personas: partes[1] ? () => vistaFicha(partes[1]) : vistaPersonas, lugares: vistaLugares, reportes: vistaReportes };
+  try {
+    const nodo = await (vistas[ruta] || vistaInicio)();
+    if (mio !== turno) return;
+    vista.replaceChildren(nodo);
+    window.scrollTo(0, 0);
+    despuesDeMostrar.splice(0).forEach((f) => f());
+  } catch (e) {
+    if (mio !== turno || e instanceof ErrorSesion) return;
+    vista.replaceChildren(h("div", { class: "tarjeta" }, h("div", { class: "vacio" }, e.message,
+      h("div", { style: "margin-top:12px" }, h("button", { class: "btn sec", onclick: enrutar, text: "Reintentar" })))));
+  }
+}
+const despuesDeMostrar = [];
+
+// ------------------------------------------------------------------ piezas comunes
+
+function chipEstado(estado) {
+  const e = String(estado || "");
+  let c = "";
+  if (e === "En turno") c = "verde";
+  else if (e === "No marcó") c = "rojo";
+  else if (e === "Sin marcar") c = "ambar";
+  else if (["Sin sitio asignado", "Libre hoy", "Inactivo", ""].includes(e)) c = "gris";
+  const texto = e === "Sin sitio asignado" ? "Sin lugar asignado" : (e || "—");
+  return h("span", { class: "chip " + c, text: texto });
+}
+const chipTarde = (min) => min !== "" && min != null && Number(min) > 0 ? h("span", { class: "chip ambar", text: `Tarde ${min} min` }) : null;
+const chipEnLugar = (v) => v === "SI" ? h("span", { class: "chip verde", text: "En su lugar" }) : v === "NO" ? h("span", { class: "chip rojo", text: "Fuera" }) : h("span", { class: "muted", text: "—" });
+
+function kpi(etiqueta, valor, color = "", nota = "") {
+  return h("div", { class: "kpi " + color }, h("span", { text: etiqueta }), h("b", { text: String(valor) }), nota ? h("small", { text: nota }) : null);
+}
+
+function tarjeta(tituloTxt, extra, ...cuerpo) {
+  return h("section", { class: "tarjeta" }, h("div", { class: "cab" }, h("h2", { text: tituloTxt }), extra), ...cuerpo);
+}
+
+function tabla(columnas, filas, opciones = {}) {
+  if (!filas.length) return h("div", { class: "vacio", text: opciones.vacio || "No hay datos." });
+  const thead = h("thead", {}, h("tr", {}, columnas.map((c) => h("th", { class: c.num ? "num" : null, text: c.t }))));
+  const tbody = h("tbody", {}, filas.map((f) => {
+    const tr = h("tr", { class: [opciones.clic ? "clic" : "", opciones.claseFila ? opciones.claseFila(f) : ""].join(" ").trim() || null },
+      columnas.map((c) => h("td", { class: c.num ? "num" : null }, c.v(f))));
+    if (opciones.clic) tr.addEventListener("click", (ev) => { if (!ev.target.closest("button,a")) opciones.clic(f); });
+    return tr;
+  }));
+  const pie = opciones.pie ? h("tfoot", {}, h("tr", {}, columnas.map((c, i) => h("td", { class: c.num ? "num" : null }, opciones.pie[i] ?? "")))) : null;
+  return h("div", { class: "tabla-caja" }, h("table", {}, thead, tbody, pie));
+}
+
+function personaCelda(nombre, sub) {
+  return h("div", { class: "persona-celda" }, h("span", { class: "avatar", text: iniciales(nombre) }),
+    h("div", {}, h("b", { text: nombre }), sub ? h("small", { text: sub }) : null));
+}
+
+// Mapa Leaflet
+function crearMapa(contenedor, opciones = {}) {
+  const mapa = L.map(contenedor, { scrollWheelZoom: opciones.rueda ?? true }).setView([-25.29, -57.55], 12);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(mapa);
+  mapas.push(mapa);
+  return mapa;
+}
+function popup(titulo, lineas) {
+  return h("div", { class: "pop" }, h("b", { text: titulo }), lineas.filter((l) => l && l[1] !== "" && l[1] != null)
+    .map(([k, v]) => h("div", {}, k ? `${k}: ` : "", v instanceof Node ? v : String(v))));
+}
+function dibujarMapa(mapa, datos, opciones = {}) {
+  const capa = L.layerGroup().addTo(mapa);
+  const pts = [];
+  (datos.sitios || []).forEach((s) => {
+    if (s.lat == null || s.lng == null) return;
+    const c = L.circle([s.lat, s.lng], { radius: s.radio, color: "#3F4093", weight: 2, fillOpacity: .12 }).addTo(capa);
+    c.bindTooltip(s.nombre, { permanent: true, direction: "top", className: "etq-mapa" });
+    c.bindPopup(popup(s.nombre, [["Cliente", s.cliente], ["Radio", `${s.radio} m`]]));
+    if (opciones.alClicSitio) c.on("click", () => opciones.alClicSitio(s));
+    pts.push([s.lat, s.lng]);
+  });
+  (datos.marcas || []).forEach((m) => {
+    if (m.lat == null) return;
+    const col = m.enSitio === "SI" ? "#1E8E4E" : m.enSitio === "NO" ? "#CA3338" : "#8A8890";
+    const k = L.circleMarker([m.lat, m.lng], { radius: m.tipo === "Entrada" ? 8 : 6, color: "#fff", weight: 2, fillColor: col, fillOpacity: .95 }).addTo(capa);
+    const fotoBtn = m.fotoUrl || m.foto ? h("a", { href: "#", text: "Ver foto", onclick: (e) => { e.preventDefault(); verFoto(m.fotoUrl || m.foto, m.nombre); } }) : null;
+    k.bindPopup(popup(m.nombre, [[m.tipo, m.cuando || `${fmtFecha(m.fecha)} ${m.hora}`], ["Lugar", m.sitio], ["Distancia", m.distancia != null ? `${m.distancia} m` : ""],
+      ["Precisión GPS", m.precision != null ? `${Math.round(m.precision)} m` : ""], ["Obs.", m.obs], ["", fotoBtn]]));
+    pts.push([m.lat, m.lng]);
+  });
+  if (pts.length === 1) mapa.setView(pts[0], 16);
+  else if (pts.length) mapa.fitBounds(pts, { padding: [40, 40], maxZoom: 16 });
+  return capa;
+}
+function enCuantoSeVea(div, crear) {
+  despuesDeMostrar.push(() => { const m = crear(div); setTimeout(() => m.invalidateSize(), 50); });
+}
+
+// Modal
+function abrirModal(tituloTxt, cuerpo, botones = [], opciones = {}) {
+  const d = $("#modal");
+  d.style.width = opciones.ancho || "";
+  const cerrar = () => { d.close(); };
+  d.replaceChildren(
+    h("div", { class: "modal-cab" }, h("h2", { text: tituloTxt }), h("button", { class: "btn-icono", "aria-label": "Cerrar", onclick: cerrar }, ic("cerrar"))),
+    h("div", { class: "modal-cuerpo" }, cuerpo),
+    botones.length ? h("div", { class: "modal-pie" }, botones) : null);
+  if (!d.open) d.showModal();
+  return { cerrar, dialogo: d };
+}
+$("#modal").addEventListener("close", () => { const m = $("#modal")._mapa; if (m) { m.remove(); $("#modal")._mapa = null; } });
+
+async function conEspera(boton, fn) {
+  const texto = boton.textContent;
+  boton.disabled = true;
+  boton.textContent = "Guardando…";
+  try { return await fn(); } catch (e) { if (!(e instanceof ErrorSesion)) aviso(e.message, true); return null; } finally { boton.disabled = false; boton.textContent = texto; }
+}
+
+async function verFoto(url, nombre) {
+  const caja = h("div", { class: "cargando", text: "Cargando foto…" });
+  abrirModal(`Foto · ${nombre}`, caja, [], { ancho: "min(520px, calc(100vw - 24px))" });
+  try {
+    const r = await api("foto", { url });
+    caja.replaceWith(h("img", { class: "foto-grande", src: r.foto, alt: `Foto de ${nombre}` }));
+  } catch (e) { caja.textContent = e.message; }
+}
+
+function campo(etiqueta, control, ayuda = "", clase = "") {
+  return h("div", { class: "campo " + clase }, h("label", { text: etiqueta }), control, ayuda ? h("small", { text: ayuda }) : null);
+}
+
+// ------------------------------------------------------------------ Inicio
+
+async function vistaInicio() {
+  const r = await api("inicio");
+  titulo("Inicio", fmtFechaLarga(r.hoy));
+  const k = r.kpis;
+  let filtro = "atencion";
+  const cajaTabla = h("div");
+  const atencion = (e) => ["No marcó", "Sin marcar"].includes(e.estado) || (e.tarde !== "" && e.tarde != null) || e.enSitio === "NO";
+  const pintar = () => {
+    const filas = r.estado.filter((e) => filtro === "todos" || (filtro === "turno" ? e.estado === "En turno" : atencion(e)));
+    cajaTabla.replaceChildren(tabla([
+      { t: "Persona", v: (e) => personaCelda(e.nombre, `CI ${e.ci}`) },
+      { t: "Lugar", v: (e) => e.sitios || h("span", { class: "muted", text: "—" }) },
+      { t: "Horario", v: (e) => e.horario && e.horario !== e.estado ? e.horario : "—" },
+      { t: "Estado", v: (e) => h("div", { class: "etiquetas" }, chipEstado(e.estado), chipTarde(e.tarde), e.enSitio === "NO" ? h("span", { class: "chip rojo", text: "Fuera de lugar" }) : null) },
+      { t: "Entrada", v: (e) => e.entrada || "—" },
+      { t: "Salida", v: (e) => e.salida || "—" },
+    ], filas, { clic: (e) => (location.hash = `#/personas/${encodeURIComponent(e.ci)}`), vacio: filtro === "atencion" ? "Nada que revisar por ahora." : "Nadie en este grupo." }));
+  };
+  const seg = h("div", { class: "segmento" }, [["atencion", "Requiere atención"], ["turno", "En turno"], ["todos", "Todos"]].map(([v, t]) =>
+    h("button", { class: v === filtro ? "activo" : null, text: t, onclick: (ev) => { filtro = v; seg.querySelectorAll("button").forEach((b) => b.classList.toggle("activo", b === ev.currentTarget)); pintar(); } })));
+  pintar();
+
+  const divMapa = h("div", { class: "mapa" });
+  enCuantoSeVea(divMapa, (div) => {
+    const m = crearMapa(div, { rueda: false });
+    api("mapa", { dias: 1 }).then((d) => dibujarMapa(m, d)).catch(() => {});
+    return m;
+  });
+
+  const ultimas = r.marcas.length ? h("div", { class: "lista-atencion" }, r.marcas.slice(0, 8).map((m) =>
+    h("div", { class: "item-at", onclick: () => (location.hash = `#/personas/${encodeURIComponent(m.ci)}`) },
+      h("span", { class: "avatar", text: iniciales(m.nombre) }),
+      h("div", {}, h("b", { text: m.nombre }), h("small", { text: `${m.tipo} · ${m.hora}${m.sitio ? " · " + m.sitio : ""}` })),
+      chipEnLugar(m.enSitio)))) : h("div", { class: "vacio", text: "Todavía no hay marcaciones hoy." });
+
+  return h("div", { style: "display:contents" },
+    h("div", { class: "kpis" },
+      kpi("En turno ahora", k.enTurno, "verde", `de ${k.personas} personas`),
+      kpi("No marcaron", k.noMarco, k.noMarco ? "rojo" : "gris", "pasada su hora de entrada"),
+      kpi("Llegadas tarde", k.tarde, k.tarde ? "ambar" : "gris", "más de 10 min"),
+      kpi("Fuera de su lugar", k.fuera, k.fuera ? "rojo" : "gris", "marcaron lejos"),
+      kpi("Marcaciones hoy", k.marcaciones, ""),
+    ),
+    tarjeta("Estado de hoy", seg, cajaTabla),
+    h("div", { class: "dos-col iguales" },
+      tarjeta("Mapa de hoy", h("span", { class: "nota", text: "Verde: en su lugar · Rojo: fuera" }), divMapa),
+      tarjeta("Últimas marcaciones", null, ultimas)));
+}
+
+// ------------------------------------------------------------------ Personas
+
+let cachePersonas = null;
+
+async function vistaPersonas() {
+  titulo("Personas", "Funcionarios, sus lugares de trabajo y su estado de hoy");
+  const r = await api("personas");
+  cachePersonas = r;
+  let texto = "", grupo = "activos";
+  const caja = h("div");
+  const pintar = () => {
+    const q = texto.trim().toLowerCase();
+    const filas = r.personas.filter((p) => (grupo === "todos" || (grupo === "activos") === p.activo) &&
+      (!q || p.nombre.toLowerCase().includes(q) || String(p.ci).includes(q.replace(/\./g, "")) || p.lugares.some((l) => l.toLowerCase().includes(q))));
+    caja.replaceChildren(tabla([
+      { t: "Persona", v: (p) => personaCelda(p.nombre, `CI ${p.ci}`) },
+      { t: "Cargo", v: (p) => p.cargo || h("span", { class: "muted", text: "—" }) },
+      { t: "Teléfono", v: (p) => p.telefono || h("span", { class: "muted", text: "—" }) },
+      { t: "Lugares", v: (p) => p.lugares.length ? h("div", { class: "etiquetas" }, p.lugares.map((l) => h("span", { class: "etiqueta", text: l }))) : h("span", { class: "chip gris", text: "Sin lugar" }) },
+      { t: "Hoy", v: (p) => h("div", { class: "etiquetas" }, chipEstado(p.activo ? p.estado : "Inactivo"), chipTarde(p.tarde)) },
+    ], filas, { clic: (p) => (location.hash = `#/personas/${encodeURIComponent(p.ci)}`), vacio: "No se encontraron personas." }));
+    cuenta.textContent = `${filas.length} ${filas.length === 1 ? "persona" : "personas"}`;
+  };
+  const cuenta = h("span", { class: "nota" });
+  const seg = h("div", { class: "segmento" }, [["activos", "Activos"], ["inactivos", "De baja"], ["todos", "Todos"]].map(([v, t]) =>
+    h("button", { class: v === grupo ? "activo" : null, text: t, onclick: (ev) => { grupo = v; seg.querySelectorAll("button").forEach((b) => b.classList.toggle("activo", b === ev.currentTarget)); pintar(); } })));
+  const buscar = h("div", { class: "buscar" }, ic("buscar"), h("input", { type: "search", placeholder: "Buscar por nombre, CI o lugar", oninput: (e) => { texto = e.target.value; pintar(); } }));
+  pintar();
+  return h("div", { style: "display:contents" },
+    h("div", { class: "barra-herr" }, buscar, seg, h("span", { style: "flex:1" }),
+      h("button", { class: "btn prim", onclick: () => formPersona(null) }, ic("mas"), "Nueva persona")),
+    tarjeta("Listado", cuenta, caja));
+}
+
+async function vistaFicha(ci) {
+  const r = await api("persona", { ci });
+  const p = r.persona;
+  titulo(p.nombre, `CI ${p.ci}${p.cargo ? " · " + p.cargo : ""}`);
+
+  const lugaresAsig = tabla([
+    { t: "Lugar", v: (a) => h("b", { text: a.sitio }) },
+    { t: "Cliente", v: (a) => a.cliente || "—" },
+    { t: "Días", v: (a) => a.dias || "—" },
+    { t: "Horario", v: (a) => a.entrada ? `${a.entrada}${a.salida ? " a " + a.salida : ""}` : "—" },
+    { t: "", v: (a) => h("button", { class: "btn chico peligro", onclick: async (ev) => {
+      if (!confirm(`¿Quitar ${a.sitio} de ${p.nombre}?`)) return;
+      const ok = await conEspera(ev.currentTarget, () => api("quitarAsignacion", { fila: a.fila, ci: p.ci, sitio: a.sitio }));
+      if (ok) { aviso("Lugar quitado."); enrutar(); }
+    } }, ic("quitar"), "Quitar") },
+  ], r.asignaciones, { vacio: "Todavía no tiene lugares asignados." });
+
+  const selLugar = h("select", {}, h("option", { value: "", text: "Elegí un lugar…" }), r.lugares.map((l) => h("option", { value: l.nombre, text: l.cliente ? `${l.nombre} (${l.cliente})` : l.nombre })));
+  const selDias = h("select", {}, ["Lun a Vie", "Lun a Sáb", "Lun a Dom", "Sáb y Dom", "Según turno"].map((d) => h("option", { value: d, text: d, selected: d === "Lun a Sáb" })));
+  const entrada = h("input", { type: "time", value: "07:00" });
+  const salida = h("input", { type: "time", value: "16:00" });
+  const btnAsig = h("button", { class: "btn prim", onclick: async (ev) => {
+    if (!selLugar.value) return aviso("Elegí un lugar.", true);
+    const ok = await conEspera(ev.currentTarget, () => api("asignar", { asignacion: { ci: p.ci, sitio: selLugar.value, dias: selDias.value, entrada: entrada.value, salida: salida.value } }));
+    if (ok) { aviso(`${selLugar.value} asignado.`); enrutar(); }
+  } }, ic("mas"), "Asignar");
+  const formAsig = p.activo ? h("div", { class: "form-linea" }, campo("Lugar", selLugar), campo("Días", selDias), campo("Entrada", entrada), campo("Salida", salida), btnAsig) : null;
+
+  const marcas = tabla([
+    { t: "Fecha", v: (m) => fmtFecha(m.fecha) },
+    { t: "Hora", v: (m) => m.hora },
+    { t: "Tipo", v: (m) => h("b", { text: m.tipo }) },
+    { t: "Lugar", v: (m) => m.sitio || "—" },
+    { t: "Ubicación", v: (m) => h("div", { class: "etiquetas" }, chipEnLugar(m.enSitio), m.distancia != null && m.enSitio === "NO" ? h("small", { class: "muted", text: `${m.distancia} m` }) : null) },
+    { t: "Obs.", v: (m) => m.obs ? h("small", { class: "muted", text: m.obs }) : "" },
+    { t: "", v: (m) => h("div", { class: "etiquetas" },
+      m.foto ? h("button", { class: "btn chico sec", onclick: () => verFoto(m.fotoUrl, p.nombre) }, ic("foto"), "Foto") : null,
+      m.lat != null ? h("a", { class: "btn chico sec", href: `https://maps.google.com/?q=${m.lat},${m.lng}`, target: "_blank", rel: "noopener" }, ic("mapa"), "Mapa") : null) },
+  ], r.marcas, { vacio: "Sin marcaciones en los últimos 45 días." });
+
+  const dato = (k, v) => h("div", {}, h("span", { text: k }), h("b", { text: v || "—" }));
+  const hoy = r.hoy;
+
+  return h("div", { style: "display:contents" },
+    h("a", { class: "volver", href: "#/personas" }, ic("volver"), "Volver a Personas"),
+    h("section", { class: "tarjeta" }, h("div", { class: "ficha-cab" },
+      h("span", { class: "avatar", text: iniciales(p.nombre) }),
+      h("div", { class: "datos" },
+        h("h1", {}, p.nombre, p.activo ? null : h("span", { class: "chip gris", text: "De baja" })),
+        h("p", { text: [`CI ${p.ci}`, p.cargo, p.telefono].filter(Boolean).join(" · ") })),
+      h("div", { class: "acciones" },
+        h("button", { class: "btn sec", onclick: () => verMapaPersona(p) }, ic("mapa"), "Ver en mapa"),
+        h("button", { class: "btn sec", onclick: () => formPin(p) }, ic("llave"), "Cambiar PIN"),
+        h("button", { class: "btn prim", onclick: () => formPersona(p) }, ic("editar"), "Editar")))),
+    h("div", { class: "kpis" },
+      h("div", { class: "kpi " + (hoy?.estado === "En turno" ? "verde" : hoy?.estado === "No marcó" ? "rojo" : "gris") },
+        h("span", { text: "Hoy" }), h("div", { class: "etiquetas", style: "margin-top:6px" }, chipEstado(hoy ? hoy.estado : (p.activo ? "" : "Inactivo")), chipTarde(hoy?.tarde)),
+        h("small", { text: hoy?.entrada ? `Entró ${hoy.entrada}${hoy.salida ? " · salió " + hoy.salida : ""}` : (hoy?.horario || "") })),
+      kpi("Horas este mes", fmtHoras(r.mes.horas), ""),
+      kpi("Días trabajados (mes)", r.mes.dias, ""),
+      kpi("Marcas fuera de lugar (mes)", r.mes.fuera, r.mes.fuera ? "rojo" : "gris")),
+    tarjeta("Lugares asignados", h("span", { class: "nota", text: "Donde tiene que marcar" }), lugaresAsig, formAsig),
+    tarjeta("Marcaciones", h("span", { class: "nota", text: "Últimos 45 días" }), marcas),
+    tarjeta("Datos personales", h("button", { class: "btn chico sec", onclick: () => formPersona(p) }, ic("editar"), "Editar"),
+      h("div", { class: "cuerpo" }, h("div", { class: "datos-lista" },
+        dato("Cédula", p.ci), dato("Nombre", p.nombre), dato("Cargo", p.cargo), dato("Teléfono", p.telefono),
+        dato("Fecha de ingreso", p.ingreso ? p.ingreso.split("-").reverse().join("/") : ""), dato("Dirección", p.direccion),
+        dato("Contacto de emergencia", p.contacto), dato("Observación", p.observacion)))));
+}
+
+async function verMapaPersona(p) {
+  const div = h("div", { class: "mapa form", style: "height:420px" });
+  const sel = h("select", { style: "max-width:200px" }, [[1, "Hoy"], [7, "Últimos 7 días"], [30, "Últimos 30 días"]].map(([v, t]) => h("option", { value: v, text: t, selected: v === 7 })));
+  abrirModal(`Mapa · ${p.nombre}`, [sel, div], [], { ancho: "min(900px, calc(100vw - 24px))" });
+  const mapa = L.map(div).setView([-25.29, -57.55], 12);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(mapa);
+  $("#modal")._mapa = mapa;
+  let capa = null;
+  const cargar = async () => {
+    try {
+      const d = await api("mapa", { dias: Number(sel.value), ci: p.ci });
+      if (capa) capa.remove();
+      capa = dibujarMapa(mapa, d);
+    } catch (e) { if (!(e instanceof ErrorSesion)) aviso(e.message, true); }
+  };
+  sel.onchange = cargar;
+  setTimeout(() => { mapa.invalidateSize(); cargar(); }, 80);
+}
+
+function formPersona(p) {
+  const nuevo = !p;
+  p = p || { activo: true };
+  const f = {
+    ci: h("input", { value: p.ci || "", inputmode: "numeric", placeholder: "Ej. 4567890", disabled: !nuevo }),
+    nombre: h("input", { value: p.nombre || "", placeholder: "Nombre y apellido" }),
+    cargo: h("input", { value: p.cargo || "", placeholder: "Ej. Limpiadora" }),
+    telefono: h("input", { value: p.telefono || "", type: "tel", placeholder: "09xx xxx xxx" }),
+    ingreso: h("input", { value: p.ingreso || "", type: "date" }),
+    direccion: h("input", { value: p.direccion || "" }),
+    contacto: h("input", { value: p.contacto || "", placeholder: "Nombre y teléfono" }),
+    observacion: h("textarea", { value: p.observacion || "" }),
+    pin: h("input", { inputmode: "numeric", maxlength: 8, placeholder: "Vacío = se genera uno" }),
+    activo: h("input", { type: "checkbox", checked: p.activo !== false }),
+  };
+  const cuerpo = h("div", { class: "grilla" },
+    campo("Cédula de identidad", f.ci, nuevo ? "Con o sin puntos." : "La cédula no se puede cambiar."),
+    campo("Nombre completo", f.nombre),
+    campo("Cargo", f.cargo), campo("Teléfono", f.telefono),
+    campo("Fecha de ingreso", f.ingreso), campo("Dirección", f.direccion),
+    campo("Contacto de emergencia", f.contacto, "", "ancho"),
+    campo("Observación", f.observacion, "", "ancho"),
+    nuevo ? campo("PIN para marcar", f.pin, "De 4 a 8 números. Se muestra una sola vez al guardar.") : null,
+    !nuevo ? h("label", { class: "interruptor ancho" }, f.activo, "Activo (si lo desmarcás, queda de baja y no puede marcar)") : null);
+  const guardar = h("button", { class: "btn prim", text: nuevo ? "Crear persona" : "Guardar cambios", onclick: async (ev) => {
+    const datos = { ci: f.ci.value, nombre: f.nombre.value, cargo: f.cargo.value, telefono: f.telefono.value, ingreso: f.ingreso.value,
+      direccion: f.direccion.value, contacto: f.contacto.value, observacion: f.observacion.value, activo: f.activo.checked, pin: f.pin.value };
+    const r = await conEspera(ev.currentTarget, () => api("guardarPersona", { nuevo, persona: datos }));
+    if (!r) return;
+    if (r.pin) mostrarPin(datos.nombre, r.ci, r.pin, () => { location.hash = `#/personas/${encodeURIComponent(r.ci)}`; enrutar(); });
+    else { $("#modal").close(); aviso("Cambios guardados."); enrutar(); }
+  } });
+  abrirModal(nuevo ? "Nueva persona" : `Editar · ${p.nombre}`, cuerpo, [h("button", { class: "btn sec", text: "Cancelar", onclick: () => $("#modal").close() }), guardar]);
+}
+
+function formPin(p) {
+  const pin = h("input", { inputmode: "numeric", maxlength: 8, placeholder: "Vacío = se genera uno" });
+  const guardar = h("button", { class: "btn prim", text: "Cambiar PIN", onclick: async (ev) => {
+    const r = await conEspera(ev.currentTarget, () => api("guardarPersona", { nuevo: false, persona: { ...p, cambiarPin: true, pin: pin.value } }));
+    if (r) mostrarPin(p.nombre, p.ci, r.pin);
+  } });
+  abrirModal(`Cambiar PIN · ${p.nombre}`, [h("p", { class: "muted", style: "margin:0", text: "El PIN anterior deja de funcionar. Escribí uno nuevo o dejalo vacío para generarlo." }), campo("PIN nuevo", pin)],
+    [h("button", { class: "btn sec", text: "Cancelar", onclick: () => $("#modal").close() }), guardar]);
+}
+
+function mostrarPin(nombre, ci, pin, despues) {
+  abrirModal("PIN para marcar", [
+    h("div", { class: "pin-mostrado" }, h("small", { text: `${nombre} · CI ${ci}` }), h("b", { text: pin })),
+    h("p", { class: "muted", style: "margin:0", text: "Pasáselo a la persona. Por seguridad no se vuelve a mostrar: si se olvida, se genera otro." }),
+  ], [h("button", { class: "btn prim", text: "Listo", onclick: () => { $("#modal").close(); if (despues) despues(); } })]);
+}
+
+// ------------------------------------------------------------------ Lugares
+
+async function vistaLugares() {
+  titulo("Lugares", "Clientes y puntos donde se marca la asistencia");
+  const r = await api("lugares");
+  let texto = "", seleccionado = null;
+  const lista = h("div", { class: "lista-lugares" });
+  const divMapa = h("div", { class: "mapa alto" });
+  let mapa = null;
+  const pintar = () => {
+    const q = texto.trim().toLowerCase();
+    const filas = r.lugares.filter((l) => !q || l.nombre.toLowerCase().includes(q) || l.cliente.toLowerCase().includes(q));
+    lista.replaceChildren(...(filas.length ? filas.map((l) => h("button", { class: "lugar" + (seleccionado === l.nombre ? " activo" : ""), onclick: () => {
+      seleccionado = l.nombre; pintar();
+      if (mapa && l.lat != null) mapa.flyTo([l.lat, l.lng], 16, { duration: .6 });
+      formLugar(l);
+    } },
+      h("div", { class: "fila" }, h("b", { text: l.nombre }), l.activo ? null : h("span", { class: "chip gris", text: "Inactivo" })),
+      h("small", { text: [l.cliente, l.direccion].filter(Boolean).join(" · ") || "Sin cliente cargado" }),
+      h("div", { class: "fila" }, h("span", { class: "etiqueta", text: `Radio ${l.radio} m` }),
+        h("span", { class: "etiqueta", text: `${l.personas.length} ${l.personas.length === 1 ? "persona" : "personas"}` }))))
+      : [h("div", { class: "vacio tarjeta", text: r.lugares.length ? "Ningún lugar coincide." : "Todavía no hay lugares. Creá el primero." })]));
+  };
+  pintar();
+  enCuantoSeVea(divMapa, (div) => {
+    mapa = crearMapa(div);
+    dibujarMapa(mapa, { sitios: r.lugares.filter((l) => l.activo) }, { alClicSitio: (s) => formLugar(r.lugares.find((l) => l.nombre === s.nombre)) });
+    return mapa;
+  });
+  return h("div", { style: "display:contents" },
+    h("div", { class: "barra-herr" },
+      h("div", { class: "buscar" }, ic("buscar"), h("input", { type: "search", placeholder: "Buscar lugar o cliente", oninput: (e) => { texto = e.target.value; pintar(); } })),
+      h("span", { style: "flex:1" }),
+      h("button", { class: "btn prim", onclick: () => formLugar(null) }, ic("mas"), "Nuevo lugar")),
+    h("div", { class: "lugares" }, lista, divMapa));
+}
+
+function parsearUbicacion(texto) {
+  const t = String(texto || "").trim();
+  if (/goo\.gl|maps\.app/i.test(t)) throw new Error("Los links cortos de Maps no traen coordenadas. Abrí el link y copiá el de la barra, o mantené apretado el lugar y copiá los números.");
+  const patrones = [/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/, /@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/,
+    /[?&](?:q|query|ll|destination|center)=(-?\d+(?:\.\d+)?)(?:,|%2C)\s*(-?\d+(?:\.\d+)?)/i, /^(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)$/];
+  for (const p of patrones) {
+    const m = t.match(p);
+    if (m && Math.abs(+m[1]) <= 90 && Math.abs(+m[2]) <= 180) return { lat: +(+m[1]).toFixed(6), lng: +(+m[2]).toFixed(6) };
+  }
+  throw new Error("No entendí la ubicación. Pegá las coordenadas así: -25.26372, -57.49125");
+}
+
+function formLugar(l) {
+  const nuevo = !l;
+  l = l || { radio: 150, activo: true, personas: [] };
+  let pos = l.lat != null ? { lat: l.lat, lng: l.lng } : null;
+  const f = {
+    nombre: h("input", { value: l.nombre || "", placeholder: "Ej. Shopping Luque" }),
+    cliente: h("input", { value: l.cliente || "", placeholder: "Empresa cliente" }),
+    direccion: h("input", { value: l.direccion || "" }),
+    contacto: h("input", { value: l.contacto || "", placeholder: "Encargado del cliente y teléfono" }),
+    radio: h("input", { type: "number", min: 20, max: 5000, step: 10, value: l.radio || 150 }),
+    pegar: h("input", { placeholder: "Pegá coordenadas o un link largo de Google Maps" }),
+    activo: h("input", { type: "checkbox", checked: l.activo !== false }),
+  };
+  const coords = h("small", { class: "muted" });
+  const divMapa = h("div", { class: "mapa form" });
+  let marcador = null, circulo = null, mapa = null;
+  const ubicar = (p, centrar = true) => {
+    pos = { lat: +p.lat.toFixed(6), lng: +p.lng.toFixed(6) };
+    coords.textContent = `Ubicación: ${pos.lat}, ${pos.lng}`;
+    if (!mapa) return;
+    if (!marcador) {
+      marcador = L.marker([pos.lat, pos.lng], { draggable: true }).addTo(mapa);
+      marcador.on("dragend", () => ubicar(marcador.getLatLng(), false));
+      circulo = L.circle([pos.lat, pos.lng], { radius: +f.radio.value || 150, color: "#3F4093", weight: 2, fillOpacity: .12 }).addTo(mapa);
+    }
+    marcador.setLatLng([pos.lat, pos.lng]);
+    circulo.setLatLng([pos.lat, pos.lng]);
+    if (centrar) mapa.setView([pos.lat, pos.lng], 17);
+  };
+  f.radio.oninput = () => circulo && circulo.setRadius(+f.radio.value || 150);
+  f.pegar.onchange = () => { try { ubicar(parsearUbicacion(f.pegar.value)); } catch (e) { aviso(e.message, true); } };
+  const gps = h("button", { class: "btn sec", type: "button", onclick: () => {
+    if (!navigator.geolocation) return aviso("Este navegador no da la ubicación.", true);
+    aviso("Buscando tu ubicación…");
+    navigator.geolocation.getCurrentPosition((p) => ubicar({ lat: p.coords.latitude, lng: p.coords.longitude }),
+      () => aviso("No se pudo obtener la ubicación. Revisá el permiso del navegador.", true), { enableHighAccuracy: true, timeout: 15000 });
+  } }, ic("gps"), "Usar mi ubicación");
+  coords.textContent = pos ? `Ubicación: ${pos.lat}, ${pos.lng}` : "Tocá el mapa para marcar el lugar, o usá tu ubicación.";
+
+  const personas = !nuevo ? h("div", { class: "campo ancho" }, h("label", { text: `Personas asignadas (${l.personas.length})` }),
+    l.personas.length ? h("div", { class: "etiquetas" }, l.personas.map((p) => h("a", { class: "etiqueta", href: `#/personas/${encodeURIComponent(p.ci)}`, onclick: () => $("#modal").close(),
+      text: `${p.nombre}${p.entrada ? " · " + p.entrada : ""}` }))) : h("small", { class: "muted", text: "Nadie todavía. Se asigna desde la ficha de cada persona." })) : null;
+
+  const cuerpo = h("div", { class: "grilla" },
+    campo("Nombre del lugar", f.nombre), campo("Cliente", f.cliente),
+    h("div", { class: "campo ancho" }, h("label", { text: "Ubicación" }), divMapa, coords,
+      h("div", { class: "barra-herr" }, h("div", { style: "flex:1;min-width:200px" }, f.pegar), gps)),
+    campo("Radio permitido (metros)", f.radio, "Distancia máxima para que la marca cuente como “en su lugar”. 150 m va bien en la mayoría."),
+    campo("Dirección", f.direccion), campo("Contacto en el lugar", f.contacto, "", "ancho"),
+    !nuevo ? h("label", { class: "interruptor ancho" }, f.activo, "Activo (si lo desmarcás, deja de usarse para comparar marcaciones)") : null,
+    personas);
+  const guardar = h("button", { class: "btn prim", text: nuevo ? "Crear lugar" : "Guardar cambios", onclick: async (ev) => {
+    if (!pos) return aviso("Marcá la ubicación en el mapa.", true);
+    const datos = { original: l.nombre, nombre: f.nombre.value, cliente: f.cliente.value, direccion: f.direccion.value, contacto: f.contacto.value,
+      radio: +f.radio.value, lat: pos.lat, lng: pos.lng, activo: f.activo.checked };
+    const r = await conEspera(ev.currentTarget, () => api("guardarLugar", { nuevo, lugar: datos }));
+    if (r) { $("#modal").close(); aviso(nuevo ? "Lugar creado." : "Cambios guardados."); enrutar(); }
+  } });
+  abrirModal(nuevo ? "Nuevo lugar" : l.nombre, cuerpo, [h("button", { class: "btn sec", text: "Cancelar", onclick: () => $("#modal").close() }), guardar],
+    { ancho: "min(760px, calc(100vw - 24px))" });
+  mapa = L.map(divMapa).setView(pos ? [pos.lat, pos.lng] : [-25.29, -57.55], pos ? 17 : 12);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(mapa);
+  $("#modal")._mapa = mapa;
+  mapa.on("click", (e) => ubicar(e.latlng, false));
+  setTimeout(() => { mapa.invalidateSize(); if (pos) ubicar(pos); }, 80);
+}
+
+// ------------------------------------------------------------------ Reportes
+
+const PERIODOS = [
+  ["hoy", "Hoy"], ["ayer", "Ayer"], ["semana", "Esta semana"], ["semana-ant", "Semana pasada"],
+  ["mes", "Este mes"], ["mes-ant", "Mes pasado"], ["libre", "Elegir fechas"],
+];
+function rangoPeriodo(p) {
+  const hoy = hoyIso();
+  const lunes = sumarDias(hoy, 1 - diaSemana(hoy));
+  const primero = hoy.slice(0, 8) + "01";
+  const finMesAnt = sumarDias(primero, -1);
+  return {
+    hoy: [hoy, hoy], ayer: [sumarDias(hoy, -1), sumarDias(hoy, -1)], semana: [lunes, hoy],
+    "semana-ant": [sumarDias(lunes, -7), sumarDias(lunes, -1)], mes: [primero, hoy], "mes-ant": [finMesAnt.slice(0, 8) + "01", finMesAnt],
+  }[p];
+}
+
+let ultimoReporte = { periodo: "semana", ci: "", lugar: "" };
+
+async function vistaReportes() {
+  titulo("Reportes", "Horas trabajadas, llegadas tarde, ausencias y marcas fuera de lugar");
+  const base = cachePersonas || await api("personas");
+  cachePersonas = base;
+  const [d0, d1] = rangoPeriodo(ultimoReporte.periodo === "libre" ? "semana" : ultimoReporte.periodo);
+  const f = {
+    periodo: h("select", {}, PERIODOS.map(([v, t]) => h("option", { value: v, text: t, selected: v === ultimoReporte.periodo }))),
+    desde: h("input", { type: "date", value: ultimoReporte.desde || d0 }),
+    hasta: h("input", { type: "date", value: ultimoReporte.hasta || d1 }),
+    ci: h("select", {}, h("option", { value: "", text: "Todas las personas" }), base.personas.map((p) => h("option", { value: p.ci, text: p.nombre, selected: p.ci === ultimoReporte.ci }))),
+    lugar: h("select", {}, h("option", { value: "", text: "Todos los lugares" }), base.lugares.map((l) => h("option", { value: l.nombre, text: l.nombre, selected: l.nombre === ultimoReporte.lugar }))),
+  };
+  f.periodo.onchange = () => { const r = rangoPeriodo(f.periodo.value); if (r) { f.desde.value = r[0]; f.hasta.value = r[1]; } };
+  [f.desde, f.hasta].forEach((i) => i.addEventListener("change", () => { f.periodo.value = "libre"; }));
+  const resultado = h("div", { class: "tarjeta" }, h("div", { class: "vacio", text: "Elegí el período y tocá Generar." }));
+  let pestana = "persona", datos = null;
+
+  const generar = async (boton) => {
+    ultimoReporte = { periodo: f.periodo.value, desde: f.desde.value, hasta: f.hasta.value, ci: f.ci.value, lugar: f.lugar.value };
+    resultado.replaceChildren(h("div", { class: "cargando", text: "Generando reporte…" }));
+    try {
+      datos = await api("reporte", { desde: f.desde.value, hasta: f.hasta.value, ci: f.ci.value, lugar: f.lugar.value });
+      pintar();
+    } catch (e) { if (!(e instanceof ErrorSesion)) resultado.replaceChildren(h("div", { class: "vacio", text: e.message })); }
+  };
+
+  const pintar = () => {
+    const tot = datos.totales;
+    const suma = (k) => tot.reduce((s, t) => s + (Number(t[k]) || 0), 0);
+    const vistas = {
+      persona: () => tabla([
+        { t: "Persona", v: (t) => personaCelda(t.nombre, `CI ${t.ci}`) },
+        { t: "Días trabajados", num: 1, v: (t) => t.dias },
+        { t: "Horas", num: 1, v: (t) => h("b", { text: fmtHoras(t.horas) }) },
+        { t: "Llegadas tarde", num: 1, v: (t) => t.tardanzas ? h("span", { class: "chip ambar sin", text: `${t.tardanzas} (${t.minutosTarde} min)` }) : "0" },
+        { t: "Ausencias", num: 1, v: (t) => t.ausencias ? h("span", { class: "chip rojo sin", text: String(t.ausencias) }) : "0" },
+        { t: "Marcas fuera de lugar", num: 1, v: (t) => t.fuera ? h("span", { class: "chip rojo sin", text: String(t.fuera) }) : "0" },
+      ], tot, { clic: (t) => (location.hash = `#/personas/${encodeURIComponent(t.ci)}`), vacio: "Sin actividad en el período.",
+        pie: tot.length > 1 ? ["Total", suma("dias"), fmtHoras(suma("horas")), suma("tardanzas"), suma("ausencias"), suma("fuera")] : null }),
+      dia: () => tabla([
+        { t: "Fecha", v: (d) => fmtFecha(d.fecha) },
+        { t: "Persona", v: (d) => h("b", { text: d.nombre }) },
+        { t: "Entrada", v: (d) => d.entrada ? h("span", {}, d.entrada, d.esperada ? h("small", { class: "muted", text: ` (${d.esperada})` }) : null) : "—" },
+        { t: "Salida", v: (d) => d.salida || "—" },
+        { t: "Horas", num: 1, v: (d) => d.tipo === "ausencia" ? "—" : fmtHoras(d.horas) },
+        { t: "Estado", v: (d) => h("div", { class: "etiquetas" }, d.tipo === "ausencia" ? h("span", { class: "chip rojo", text: "Ausente" }) : null,
+          d.tarde ? h("span", { class: "chip ambar", text: `Tarde ${d.tarde} min` }) : null, d.fuera ? h("span", { class: "chip rojo", text: `${d.fuera} fuera de lugar` }) : null) },
+        { t: "Lugares", v: (d) => d.lugares.join(", ") || "—" },
+        { t: "Obs.", v: (d) => d.tipo === "ausencia" ? "" : h("small", { class: "muted", text: d.obs }) },
+      ], datos.detalle, { claseFila: (d) => d.tipo === "ausencia" ? "ausencia" : "", vacio: "Sin datos en el período." }),
+      fuera: () => tabla([
+        { t: "Fecha", v: (m) => fmtFecha(m.fecha) }, { t: "Hora", v: (m) => m.hora }, { t: "Persona", v: (m) => h("b", { text: m.nombre }) },
+        { t: "Tipo", v: (m) => m.tipo }, { t: "Lugar más cercano", v: (m) => m.sitio || "—" },
+        { t: "Distancia", num: 1, v: (m) => m.distancia != null ? `${m.distancia} m` : "—" },
+        { t: "Obs.", v: (m) => h("small", { class: "muted", text: m.obs }) },
+        { t: "", v: (m) => h("div", { class: "etiquetas" }, m.foto ? h("button", { class: "btn chico sec", onclick: () => verFoto(m.fotoUrl, m.nombre) }, ic("foto"), "Foto") : null,
+          m.lat != null ? h("a", { class: "btn chico sec", href: `https://maps.google.com/?q=${m.lat},${m.lng}`, target: "_blank", rel: "noopener" }, ic("mapa"), "Mapa") : null) },
+      ], datos.fuera, { vacio: "Ninguna marca fuera de lugar en el período." }),
+    };
+    const tabs = h("div", { class: "pestanas" }, [["persona", "Por persona"], ["dia", "Detalle por día"], ["fuera", `Fuera de lugar (${datos.fuera.length})`]].map(([v, t]) =>
+      h("button", { class: v === pestana ? "activo" : null, text: t, onclick: () => { pestana = v; pintar(); } })));
+    const rango = datos.desde === datos.hasta ? fmtFecha(datos.desde) : `${fmtFecha(datos.desde)} al ${fmtFecha(datos.hasta)}`;
+    resultado.replaceChildren(
+      h("div", { class: "cab" }, h("h2", { text: `Reporte · ${rango}` }),
+        h("button", { class: "btn sec chico", onclick: exportar }, ic("descargar"), "Excel (CSV)"),
+        h("button", { class: "btn sec chico ocultar-movil", onclick: () => print() }, ic("imprimir"), "Imprimir")),
+      h("div", { class: "kpis", style: "padding:16px 18px" },
+        kpi("Horas trabajadas", fmtHoras(suma("horas"))), kpi("Días trabajados", suma("dias")),
+        kpi("Llegadas tarde", suma("tardanzas"), suma("tardanzas") ? "ambar" : "gris"),
+        kpi("Ausencias", suma("ausencias"), suma("ausencias") ? "rojo" : "gris"),
+        kpi("Fuera de lugar", suma("fuera"), suma("fuera") ? "rojo" : "gris")),
+      tabs, vistas[pestana]());
+  };
+
+  const exportar = () => {
+    const filas = pestana === "persona"
+      ? [["CI", "Persona", "Días trabajados", "Horas", "Llegadas tarde", "Minutos tarde", "Ausencias", "Marcas fuera de lugar"],
+        ...datos.totales.map((t) => [t.ci, t.nombre, t.dias, String(t.horas).replace(".", ","), t.tardanzas, t.minutosTarde, t.ausencias, t.fuera])]
+      : pestana === "dia"
+        ? [["Fecha", "CI", "Persona", "Entrada", "Entrada esperada", "Salida", "Horas", "Minutos tarde", "Ausente", "Fuera de lugar", "Lugares", "Observación"],
+          ...datos.detalle.map((d) => [d.fecha.split("-").reverse().join("/"), d.ci, d.nombre, d.entrada, d.esperada, d.salida, String(d.horas).replace(".", ","),
+            d.tarde || "", d.tipo === "ausencia" ? "SI" : "", d.fuera || "", d.lugares.join(", "), d.obs])]
+        : [["Fecha", "Hora", "CI", "Persona", "Tipo", "Lugar más cercano", "Distancia (m)", "Latitud", "Longitud", "Observación"],
+          ...datos.fuera.map((m) => [m.fecha.split("-").reverse().join("/"), m.hora, m.ci, m.nombre, m.tipo, m.sitio, m.distancia ?? "", m.lat ?? "", m.lng ?? "", m.obs])];
+    const celda = (v) => { const s = String(v ?? ""); return /[";\n]/.test(s) || /^[=+\-@]/.test(s) ? `"${(/^[=+\-@]/.test(s) ? "'" : "") + s.replace(/"/g, '""')}"` : s; };
+    const csv = "﻿" + filas.map((f) => f.map(celda).join(";")).join("\r\n");
+    const a = h("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })), download: `provepar-${pestana}-${datos.desde}-a-${datos.hasta}.csv` });
+    document.body.append(a); a.click(); a.remove();
+  };
+
+  const btn = h("button", { class: "btn prim", text: "Generar", onclick: (e) => generar(e.currentTarget) });
+  despuesDeMostrar.push(() => generar(btn));
+  return h("div", { style: "display:contents" },
+    h("section", { class: "tarjeta" }, h("div", { class: "filtros" },
+      campo("Período", f.periodo), campo("Desde", f.desde), campo("Hasta", f.hasta), campo("Persona", f.ci), campo("Lugar", f.lugar), btn)),
+    resultado);
+}
+
+// ------------------------------------------------------------------ arranque
+
+window.addEventListener("hashchange", enrutar);
+$("#actualizar").addEventListener("click", async (e) => { e.currentTarget.classList.add("girando"); cachePersonas = null; await enrutar(); e.currentTarget.classList.remove("girando"); });
+$("#salir").addEventListener("click", () => cerrarSesion());
+$("#salir-movil").addEventListener("click", () => cerrarSesion());
+
+(async function iniciar() {
+  if (DEMO) {
+    sesion = { token: "demo", exp: Date.now() / 1000 + 86400, usuario: { email: "encargado@ejemplo.com", nombre: "Encargado de prueba" } };
+    return entrarAlSistema();
+  }
+  const s = leerSesion();
+  if (!s) return mostrarIngreso();
+  sesion = s;
+  try {
+    const r = await api("sesion");
+    sesion.usuario = r.usuario;
+    guardarSesion(sesion);
+    entrarAlSistema();
+  } catch (e) {
+    if (!(e instanceof ErrorSesion)) mostrarIngreso(e.message);
+  }
+})();
