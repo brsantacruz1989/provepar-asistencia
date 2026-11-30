@@ -199,7 +199,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .pestanas { display: flex; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--borde); }
 .pestanas button { padding: 12px 14px; font-weight: 600; font-size: 13px; color: var(--gris); border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .pestanas button.activo { color: var(--azul-osc); border-color: var(--rojo); }
-tr.ausencia td { background: #FFF8F8; }
+tr.ausencia td, tr.fuera td { background: #FFF8F8; }
 tfoot td { font-weight: 700; background: #FAFAFD; border-top: 1px solid var(--borde); }
 
 /* Modal */

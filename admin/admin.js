@@ -210,7 +210,8 @@ async function enrutar() {
   limpiarMapas();
   const vista = $("#vista");
   vista.replaceChildren(h("div", { class: "cargando", text: "Cargando…" }));
-  const vistas = { inicio: vistaInicio, personas: partes[1] ? () => vistaFicha(partes[1]) : vistaPersonas, lugares: vistaLugares, reportes: vistaReportes };
+  const vistas = { inicio: vistaInicio, personas: partes[1] ? () => vistaFicha(partes[1]) : vistaPersonas, lugares: vistaLugares,
+    marcaciones: vistaMarcaciones, reportes: vistaReportes };
   try {
     const nodo = await (vistas[ruta] || vistaInicio)();
     if (mio !== turno) return;
@@ -528,13 +529,17 @@ function formPersona(p, lugares = []) {
     direccion: h("input", { value: p.direccion || "" }),
     contacto: h("input", { value: p.contacto || "", placeholder: "Nombre y teléfono" }),
     observacion: h("textarea", { value: p.observacion || "" }),
-    pin: h("input", { inputmode: "numeric", maxlength: 8, placeholder: "Vacío = se genera uno" }),
-    activo: h("input", { type: "checkbox", checked: p.activo !== false }),
+    pin: h("input", { inputmode: "numeric", maxlength: 8, placeholder: "La cédula" }),
+    activo:h("input", { type: "checkbox", checked: p.activo !== false }),
     sitio: h("select", {}, h("option", { value: "", text: "Sin lugar por ahora" }), lugares.map((l) => h("option", { value: l.nombre, text: l.cliente ? `${l.nombre} (${l.cliente})` : l.nombre }))),
     dias: selectDias(),
     entrada: h("input", { type: "time", value: "07:00" }),
     salida: h("input", { type: "time", value: "16:00" }),
   };
+  // El PIN es la cedula: se completa solo mientras no lo cambien a mano.
+  let pinTocado = false;
+  f.pin.addEventListener("input", () => { pinTocado = true; });
+  f.ci.addEventListener("input", () => { if (!pinTocado) f.pin.value = f.ci.value.replace(/\D/g, "").slice(0, 8); });
   const seccion = (t, primera) => h("h3", { class: "ancho", style: primera ? "" : "margin-top:6px;padding-top:12px;border-top:1px solid var(--borde)", text: t });
   const cuerpo = h("div", { class: "grilla" },
     nuevo ? seccion("Datos personales", true) : null,
@@ -549,7 +554,7 @@ function formPersona(p, lugares = []) {
     nuevo ? campo("Días", f.dias) : null,
     nuevo ? h("div", { class: "grilla", style: "gap:10px" }, campo("Entrada", f.entrada), campo("Salida", f.salida)) : null,
     nuevo ? seccion("Acceso para marcar") : null,
-    nuevo ? campo("PIN para marcar", f.pin, "De 4 a 8 números. Se muestra una sola vez al guardar.") : null,
+    nuevo ? campo("PIN para marcar", f.pin, "Es la cédula, salvo que escribas otro (de 4 a 8 números).") : null,
     !nuevo ? h("label", { class: "interruptor ancho" }, f.activo, "Activo (si lo desmarcás, queda de baja y no puede marcar)") : null);
   const guardar = h("button", { class: "btn prim", text: nuevo ? "Crear persona" : "Guardar cambios", onclick: async (ev) => {
     const datos = { ci: f.ci.value, nombre: f.nombre.value, cargo: f.cargo.value, telefono: f.telefono.value, ingreso: f.ingreso.value,
@@ -576,12 +581,12 @@ function formAsignacion(p, a) {
 }
 
 function formPin(p) {
-  const pin = h("input", { inputmode: "numeric", maxlength: 8, placeholder: "Vacío = se genera uno" });
+  const pin = h("input", { inputmode: "numeric", maxlength: 8, value: String(p.ci).replace(/\D/g, "").slice(0, 8), placeholder: "Vacío = se genera uno" });
   const guardar = h("button", { class: "btn prim", text: "Cambiar PIN", onclick: async (ev) => {
     const r = await conEspera(ev.currentTarget, () => api("guardarPersona", { nuevo: false, persona: { ...p, cambiarPin: true, pin: pin.value } }));
     if (r) mostrarPin(p.nombre, p.ci, r.pin);
   } });
-  abrirModal(`Cambiar PIN · ${p.nombre}`, [h("p", { class: "muted", style: "margin:0", text: "El PIN anterior deja de funcionar. Escribí uno nuevo o dejalo vacío para generarlo." }), campo("PIN nuevo", pin)],
+  abrirModal(`Cambiar PIN · ${p.nombre}`, [h("p", { class: "muted", style: "margin:0", text: "El PIN anterior deja de funcionar. Viene cargada la cédula; podés escribir otro." }), campo("PIN nuevo", pin)],
     [h("button", { class: "btn sec", text: "Cancelar", onclick: () => $("#modal").close() }), guardar]);
 }
 
@@ -706,6 +711,114 @@ function formLugar(l) {
   $("#modal")._mapa = mapa;
   mapa.on("click", (e) => ubicar(e.latlng, false));
   setTimeout(() => { mapa.invalidateSize(); if (pos) ubicar(pos); }, 80);
+}
+
+// ------------------------------------------------------------------ Marcaciones
+
+const PERIODOS_MARC = [["hoy", "Hoy"], ["ayer", "Ayer"], ["semana", "Esta semana"], ["7", "Últimos 7 días"], ["mes", "Este mes"], ["libre", "Elegir fechas"]];
+function rangoMarc(p) {
+  if (p === "7") { const hoy = hoyIso(); return [sumarDias(hoy, -6), hoy]; }
+  return rangoPeriodo(p);
+}
+let ultimaMarc = { periodo: "hoy", ci: "", lugar: "", tipo: "todas" };
+
+async function vistaMarcaciones() {
+  titulo("Marcaciones", "Todas las entradas y salidas, con su ubicación y foto");
+  const base = cachePersonas || await api("personas");
+  cachePersonas = base;
+  const [d0, d1] = rangoMarc(ultimaMarc.periodo === "libre" ? "hoy" : ultimaMarc.periodo);
+  const f = {
+    periodo: h("select", {}, PERIODOS_MARC.map(([v, t]) => h("option", { value: v, text: t, selected: v === ultimaMarc.periodo }))),
+    desde: h("input", { type: "date", value: ultimaMarc.desde || d0 }),
+    hasta: h("input", { type: "date", value: ultimaMarc.hasta || d1 }),
+    lugar: h("select", {}, h("option", { value: "", text: "Todos los lugares" }), base.lugares.map((l) => h("option", { value: l.nombre, text: l.nombre, selected: l.nombre === ultimaMarc.lugar }))),
+    ci: h("select", {}, h("option", { value: "", text: "Todas las personas" }), base.personas.filter((p) => p.activo || p.ci === ultimaMarc.ci)
+      .map((p) => h("option", { value: p.ci, text: p.nombre, selected: p.ci === ultimaMarc.ci }))),
+  };
+  f.periodo.onchange = () => { const r = rangoMarc(f.periodo.value); if (r) { f.desde.value = r[0]; f.hasta.value = r[1]; } generar(); };
+  [f.desde, f.hasta].forEach((i) => i.addEventListener("change", () => { f.periodo.value = "libre"; }));
+  [f.lugar, f.ci].forEach((s) => s.addEventListener("change", () => generar()));
+
+  const resultado = h("div", { style: "display:contents" }, h("div", { class: "tarjeta" }, h("div", { class: "cargando", text: "Cargando marcaciones…" })));
+  let datos = null, texto = "";
+
+  const generar = async () => {
+    ultimaMarc = { ...ultimaMarc, periodo: f.periodo.value, desde: f.desde.value, hasta: f.hasta.value, ci: f.ci.value, lugar: f.lugar.value };
+    resultado.replaceChildren(h("div", { class: "tarjeta" }, h("div", { class: "cargando", text: "Cargando marcaciones…" })));
+    try {
+      datos = await api("reporte", { desde: f.desde.value, hasta: f.hasta.value, ci: f.ci.value, lugar: f.lugar.value });
+      // Minutos tarde de la entrada de cada dia (sale del detalle del reporte).
+      const tarde = {};
+      datos.detalle.forEach((d) => { if (d.tarde && d.entrada) tarde[`${d.fecha}|${d.ci}|${d.entrada}`] = d.tarde; });
+      datos.marcaciones.forEach((m) => { m.tarde = m.tipo === "Entrada" ? tarde[`${m.fecha}|${m.ci}|${m.hora}`] || 0 : 0; });
+      pintar();
+    } catch (e) { if (!(e instanceof ErrorSesion)) resultado.replaceChildren(h("div", { class: "tarjeta" }, h("div", { class: "vacio", text: e.message }))); }
+  };
+
+  const filtradas = () => {
+    const q = texto.trim().toLowerCase().replace(/\./g, "");
+    const t = ultimaMarc.tipo;
+    return datos.marcaciones.filter((m) =>
+      (t === "todas" || (t === "fuera" ? m.enSitio === "NO" : t === "tarde" ? m.tarde > 0 : m.tipo === t)) &&
+      (!q || m.nombre.toLowerCase().includes(q) || String(m.ci).includes(q) || String(m.sitio || "").toLowerCase().includes(q)));
+  };
+
+  const cajaTabla = h("div");
+  const cuenta = h("span", { class: "nota" });
+  const pintarTabla = () => {
+    const lista = filtradas();
+    const variosDias = datos.desde !== datos.hasta;
+    cuenta.textContent = `${lista.length} ${lista.length === 1 ? "marcación" : "marcaciones"}`;
+    cajaTabla.replaceChildren(tabla([
+      variosDias ? { t: "Fecha", v: (m) => fmtFecha(m.fecha) } : null,
+      { t: "Hora", v: (m) => h("b", { text: m.hora }) },
+      { t: "Persona", v: (m) => personaCelda(m.nombre, `CI ${m.ci}`) },
+      { t: "Tipo", v: (m) => h("span", { class: "chip " + (m.tipo === "Entrada" ? "azul" : "gris"), text: m.tipo }) },
+      { t: "Lugar", v: (m) => m.sitio || h("span", { class: "muted", text: "—" }) },
+      { t: "Ubicación", v: (m) => h("div", { class: "etiquetas" }, chipEnLugar(m.enSitio), m.distancia != null && m.enSitio === "NO" ? h("small", { class: "muted", text: `a ${m.distancia} m` }) : null, chipTarde(m.tarde)) },
+      { t: "GPS", num: 1, v: (m) => m.precision != null ? h("small", { class: "muted", style: "white-space:nowrap", text: `±${Math.round(m.precision)} m` }) : "—" },
+      { t: "", v: (m) => h("div", { class: "etiquetas" },
+        m.foto ? h("button", { class: "btn chico sec", onclick: () => verFoto(m.fotoUrl, m.nombre) }, ic("foto"), "Foto") : null,
+        m.lat != null ? h("a", { class: "btn chico sec", href: `https://maps.google.com/?q=${m.lat},${m.lng}`, target: "_blank", rel: "noopener" }, ic("mapa"), "Mapa") : null) },
+    ].filter(Boolean), lista.slice(0, 1000), { clic: (m) => (location.hash = `#/personas/${encodeURIComponent(m.ci)}`),
+      claseFila: (m) => m.enSitio === "NO" ? "fuera" : "",
+      vacio: datos.marcaciones.length ? "Ninguna marcación coincide con el filtro." : "No hay marcaciones en este período." }));
+  };
+
+  const pintar = () => {
+    const ms = datos.marcaciones;
+    const cuantas = (fn) => ms.filter(fn).length;
+    const personas = new Set(ms.map((m) => String(m.ci))).size;
+    const seg = h("div", { class: "segmento" }, [["todas", "Todas"], ["Entrada", "Entradas"], ["Salida", "Salidas"], ["tarde", "Tarde"], ["fuera", "Fuera de lugar"]].map(([v, t]) =>
+      h("button", { class: v === ultimaMarc.tipo ? "activo" : null, text: t, onclick: (ev) => {
+        ultimaMarc.tipo = v; seg.querySelectorAll("button").forEach((b) => b.classList.toggle("activo", b === ev.currentTarget)); pintarTabla();
+      } })));
+    const buscar = h("div", { class: "buscar" }, ic("buscar"), h("input", { type: "search", value: texto, placeholder: "Buscar persona, CI o lugar", oninput: (e) => { texto = e.target.value; pintarTabla(); } }));
+    const rango = datos.desde === datos.hasta ? fmtFechaLarga(datos.desde) : `${fmtFecha(datos.desde)} al ${fmtFecha(datos.hasta)}`;
+    pintarTabla();
+    resultado.replaceChildren(
+      h("div", { class: "kpis" },
+        kpi("Marcaciones", ms.length, "", rango),
+        kpi("Personas que marcaron", personas, ""),
+        kpi("Entradas / salidas", `${cuantas((m) => m.tipo === "Entrada")} / ${cuantas((m) => m.tipo === "Salida")}`, "verde"),
+        kpi("Llegadas tarde", cuantas((m) => m.tarde > 0), cuantas((m) => m.tarde > 0) ? "ambar" : "gris", "más de 10 min"),
+        kpi("Fuera de lugar", cuantas((m) => m.enSitio === "NO"), cuantas((m) => m.enSitio === "NO") ? "rojo" : "gris")),
+      h("section", { class: "tarjeta" },
+        h("div", { class: "cab" }, h("h2", { text: "Marcaciones" }), cuenta,
+          h("button", { class: "btn prim chico", onclick: async (ev) => {
+            const b = ev.currentTarget; b.disabled = true;
+            try { await excelMarcaciones(filtradas(), datos); } catch (e) { aviso(e.message, true); } finally { b.disabled = false; }
+          } }, ic("descargar"), "Descargar Excel")),
+        h("div", { class: "barra-herr", style: "padding:12px 18px 0" }, buscar, seg),
+        cajaTabla));
+  };
+
+  const btn = h("button", { class: "btn prim", text: "Ver", onclick: () => generar() });
+  despuesDeMostrar.push(() => generar());
+  return h("div", { style: "display:contents" },
+    h("section", { class: "tarjeta" }, h("div", { class: "filtros" },
+      campo("Período", f.periodo), campo("Desde", f.desde), campo("Hasta", f.hasta), campo("Lugar", f.lugar), campo("Persona", f.ci), btn)),
+    resultado);
 }
 
 // ------------------------------------------------------------------ Reportes
@@ -870,6 +983,29 @@ async function descargarExcel(datos) {
   const limpio = (t) => String(t).replace(/[\\/:*?"<>|]+/g, " ").trim();
   const nombre = `Provepar${datos.lugar ? " - " + limpio(datos.lugar) : ""} - ${datos.desde} al ${datos.hasta}.xlsx`;
   X.writeFile(libro, nombre, { compression: true });
+}
+
+/** Excel de una sola hoja con las marcaciones que se ven en pantalla. */
+async function excelMarcaciones(lista, datos) {
+  if (!lista.length) throw new Error("No hay marcaciones para descargar.");
+  if (!window.XLSX) await cargarScript("https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js");
+  const X = window.XLSX;
+  const fecha = (iso) => { const [y, m, d] = iso.split("-").map(Number); return { t: "n", v: (Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000, z: "dd/mm/yyyy" }; };
+  const hora = (hm) => { const [hh, mm] = hm.split(":").map(Number); return { t: "n", v: (hh * 60 + mm) / 1440, z: "hh:mm" }; };
+  const num = (v, z = "0") => v === "" || v == null ? "" : { t: "n", v: Number(v), z };
+  const texto = (v) => ({ t: "s", v: String(v ?? "") });
+  const enc =["Fecha", "Hora", "CI", "Persona", "Tipo", "Lugar", "En su lugar", "Distancia (m)", "Minutos tarde", "Precisión GPS (m)", "Foto", "Latitud", "Longitud", "Mapa", "Observación"];
+  const filas = lista.slice().reverse().map((m) => [fecha(m.fecha), hora(m.hora), m.ci, m.nombre, m.tipo, m.sitio, m.enSitio === "SI" ? "SI" : m.enSitio === "NO" ? "NO" : "",
+    num(m.distancia), m.tarde ? num(m.tarde) : "", num(m.precision), m.foto ? "SI" : "NO", num(m.lat, "0.000000"), num(m.lng, "0.000000"),
+    m.lat != null ? `https://maps.google.com/?q=${m.lat},${m.lng}` : "", m.obs].map((c) => (c && typeof c === "object") ? c : texto(c)));
+  const ws = X.utils.aoa_to_sheet([enc, ...filas]);
+  ws["!cols"] = [12, 8, 12, 30, 9, 24, 12, 13, 13, 16, 6, 12, 12, 42, 40].map((w) => ({ wch: w }));
+  ws["!autofilter"] = { ref: X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: filas.length, c: enc.length - 1 } }) };
+  const libro = X.utils.book_new();
+  X.utils.book_append_sheet(libro, ws, "Marcaciones");
+  const limpio = (t) => String(t).replace(/[\\/:*?"<>|]+/g, " ").trim();
+  const rango = datos.desde === datos.hasta ? datos.desde : `${datos.desde} al ${datos.hasta}`;
+  X.writeFile(libro, `Marcaciones${datos.lugar ? " - " + limpio(datos.lugar) : ""} - ${rango}.xlsx`, { compression: true });
 }
 
 // ------------------------------------------------------------------ arranque
