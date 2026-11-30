@@ -134,6 +134,9 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .muted { color: var(--gris); }
 .etiquetas { display: flex; gap: 6px; flex-wrap: wrap; }
 .etiqueta { background: #F1F1F7; color: var(--tinta); padding: 2px 8px; border-radius: 6px; font-size: 12px; }
+.etiqueta.enlace { cursor: pointer; color: var(--azul); font-weight: 600; }
+.etiqueta.enlace:hover { background: var(--azul-suave); }
+.barra-herr select.sel-lugar { width: auto; min-width: 190px; max-width: 260px; }
 
 .barra-herr { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .buscar { position: relative; flex: 1; min-width: 200px; max-width: 360px; }

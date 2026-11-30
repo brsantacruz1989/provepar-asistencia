@@ -394,6 +394,7 @@ async function vistaInicio() {
 // ------------------------------------------------------------------ Personas
 
 let cachePersonas = null;
+let lugarPersonas = ""; // filtro por lugar de Personas ("" todos, "-" sin lugar)
 
 async function vistaPersonas() {
   titulo("Personas", "Funcionarios, sus lugares de trabajo y su estado de hoy");
@@ -401,9 +402,16 @@ async function vistaPersonas() {
   cachePersonas = r;
   let texto = "", grupo = "activos";
   const caja = h("div");
+  const selLugar = h("select", { class: "sel-lugar", onchange: (e) => { lugarPersonas = e.target.value; pintar(); } },
+    h("option", { value: "", text: "Todos los lugares" }),
+    r.lugares.map((l) => h("option", { value: l.nombre, text: l.nombre, selected: l.nombre === lugarPersonas })),
+    h("option", { value: "-", text: "Sin lugar asignado", selected: lugarPersonas === "-" }));
+  if (lugarPersonas && lugarPersonas !== "-" && !r.lugares.some((l) => l.nombre === lugarPersonas)) lugarPersonas = "";
+  let visibles = [];
   const pintar = () => {
     const q = texto.trim().toLowerCase();
-    const filas = r.personas.filter((p) => (grupo === "todos" || (grupo === "activos") === p.activo) &&
+    const filas = visibles = r.personas.filter((p) => (grupo === "todos" || (grupo === "activos") === p.activo) &&
+      (!lugarPersonas || (lugarPersonas === "-" ? !p.lugares.length : p.lugares.includes(lugarPersonas))) &&
       (!q || p.nombre.toLowerCase().includes(q) || String(p.ci).includes(q.replace(/\./g, "")) || p.lugares.some((l) => l.toLowerCase().includes(q))));
     caja.replaceChildren(tabla([
       { t: "Persona", v: (p) => personaCelda(p.nombre, `CI ${p.ci}`) },
@@ -420,9 +428,30 @@ async function vistaPersonas() {
   const buscar = h("div", { class: "buscar" }, ic("buscar"), h("input", { type: "search", placeholder: "Buscar por nombre, CI o lugar", oninput: (e) => { texto = e.target.value; pintar(); } }));
   pintar();
   return h("div", { style: "display:contents" },
-    h("div", { class: "barra-herr" }, buscar, seg, h("span", { style: "flex:1" }),
+    h("div", { class: "barra-herr" }, buscar, selLugar, seg, h("span", { style: "flex:1" }),
       h("button", { class: "btn prim", onclick: () => formPersona(null, r.lugares) }, ic("mas"), "Nueva persona")),
-    tarjeta("Listado", cuenta, caja));
+    tarjeta("Listado", h("div", { class: "etiquetas" }, cuenta,
+      h("button", { class: "btn prim chico", onclick: async (ev) => {
+        const b = ev.currentTarget; b.disabled = true;
+        try { await excelPersonas(visibles, lugarPersonas === "-" ? "Sin lugar" : lugarPersonas); } catch (e) { aviso(e.message, true); } finally { b.disabled = false; }
+      } }, ic("descargar"), "Descargar Excel")), caja));
+}
+
+/** Lista de personas que se ve en pantalla, con sus lugares y horarios. */
+async function excelPersonas(lista, lugar) {
+  if (!lista.length) throw new Error("No hay personas para descargar.");
+  if (!window.XLSX) await cargarScript("https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js");
+  const X = window.XLSX;
+  const enc = ["CI", "Nombre", "Lugares", "Cargo", "Teléfono", "Activo", "Hoy"];
+  const filas = lista.map((p) => [p.ci, p.nombre, p.lugares.join(", "), p.cargo || "", p.telefono || "", p.activo ? "SI" : "NO", p.activo ? (p.estado || "") : "De baja"]
+    .map((v) => ({ t: "s", v: String(v ?? "") })));
+  const ws = X.utils.aoa_to_sheet([enc, ...filas]);
+  ws["!cols"] = [12, 34, 34, 18, 16, 8, 18].map((w) => ({ wch: w }));
+  ws["!autofilter"] = { ref: X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: filas.length, c: enc.length - 1 } }) };
+  const libro = X.utils.book_new();
+  X.utils.book_append_sheet(libro, ws, "Personas");
+  const limpio = (t) => String(t).replace(/[\\/:*?"<>|]+/g, " ").trim();
+  X.writeFile(libro, `Personas${lugar ? " - " + limpio(lugar) : ""} - ${hoyIso()}.xlsx`, { compression: true });
 }
 
 async function vistaFicha(ci) {
@@ -617,7 +646,8 @@ async function vistaLugares() {
       h("div", { class: "fila" }, h("b", { text: l.nombre }), l.activo ? null : h("span", { class: "chip gris", text: "Inactivo" })),
       h("small", { text: [l.cliente, l.direccion].filter(Boolean).join(" · ") || "Sin cliente cargado" }),
       h("div", { class: "fila" }, h("span", { class: "etiqueta", text: `Radio ${l.radio} m` }),
-        h("span", { class: "etiqueta", text: `${l.personas.length} ${l.personas.length === 1 ? "persona" : "personas"}` }))))
+        h("span", { class: "etiqueta enlace", title: "Ver las personas de este lugar", text: `${l.personas.length} ${l.personas.length === 1 ? "persona" : "personas"} →`,
+          onclick: (ev) => { ev.stopPropagation(); lugarPersonas = l.nombre; location.hash = "#/personas"; } }))))
       : [h("div", { class: "vacio tarjeta", text: r.lugares.length ? "Ningún lugar coincide." : "Todavía no hay lugares. Creá el primero." })]));
   };
   pintar();
