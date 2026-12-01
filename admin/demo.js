@@ -87,7 +87,7 @@ function estadoDe(p) {
   else if (entrada && ahora > min(entrada) + TOLERANCIA) { estado = "No marcó"; orden = 1; }
   else { estado = entrada ? "Entra " + entrada : "Sin marcar"; orden = 5; }
   if (tarde !== "" && orden > 2) orden = 2;
-  return { nombre: p.nombre, ci: p.ci, sitios: (deHoy.length ? deHoy : asig).map((a) => a.sitio).join(", "),
+  return { nombre: p.nombre, ci: p.ci, sitios: [...new Set((deHoy.length ? deHoy : asig).map((a) => a.sitio))].join(", "),
     horario: entrada ? entrada + (salidas.length ? " a " + salidas[salidas.length - 1] : "") : entradaTurno ? "Turno " + entradaTurno : (asig.length && !deHoy.length ? "Libre hoy" : ""),
     estado, entrada: pe ? pe.hora : "", salida: us ? us.hora : "", tarde, ultimoLugar: ult ? ult.sitio : "", enSitio: ult ? ult.enSitio : "", obs: ult?.obs || "", orden };
 }
