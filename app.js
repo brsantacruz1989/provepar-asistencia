@@ -1,4 +1,4 @@
-import { ENDPOINT } from "./config.js?v=8";
+import { ENDPOINT } from "./config.js?v=9";
 
 // Si el navegador mezcla una pagina vieja con este codigo, recargar una vez sin cache.
 if (!document.getElementById("p-ingreso")) {
@@ -550,6 +550,10 @@ if (!instalada && esIos) {
   $("instalar").hidden = false;
   $("instalar-texto").textContent = "Agregala a tu pantalla de inicio.";
 }
+// Android sin instalacion automatica (navegador viejo o ya intentada): igual se ofrece la ayuda.
+if (!instalada && !esIos && /android/i.test(navigator.userAgent)) {
+  setTimeout(() => { if (!avisoInstalar && $("instalar").hidden) { $("instalar").hidden = false; $("btn-instalar").textContent = "Cómo"; } }, 2500);
+}
 
 window.addEventListener("beforeinstallprompt", (e) => {
   e.preventDefault();
@@ -558,14 +562,26 @@ window.addEventListener("beforeinstallprompt", (e) => {
 });
 window.addEventListener("appinstalled", () => { $("instalar").hidden = true; avisoInstalar = null; });
 
+function ayudaInstalar() {
+  $("hoja-titulo").textContent = esIos ? "Instalar en iPhone" : "Agregar a la pantalla de inicio";
+  $("pasos-ios").hidden = !esIos;
+  $("pasos-android").hidden = esIos;
+  $("hoja-ios").hidden = false;
+}
+
 $("btn-instalar").addEventListener("click", async () => {
   if (avisoInstalar) {
     avisoInstalar.prompt();
     const { outcome } = await avisoInstalar.userChoice.catch(() => ({}));
-    if (outcome === "accepted") $("instalar").hidden = true;
     avisoInstalar = null;
-  } else if (esIos) {
-    $("hoja-ios").hidden = false;
+    if (outcome === "accepted") {
+      // La instalacion la termina Google Play y a veces falla (poco espacio, Play viejo).
+      // El aviso queda con el plan B hasta que llegue "appinstalled".
+      $("instalar-texto").textContent = "Instalando… Si no aparece el ícono, tocá Ayuda.";
+      $("btn-instalar").textContent = "Ayuda";
+    }
+  } else {
+    ayudaInstalar();
   }
 });
 $("cerrar-ios").addEventListener("click", () => { $("hoja-ios").hidden = true; });

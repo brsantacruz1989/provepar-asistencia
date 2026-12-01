@@ -16,9 +16,9 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-  <link rel="stylesheet" href="./estilos.css?v=8">
+  <link rel="stylesheet" href="./estilos.css?v=9">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="./app.js?v=8" type="module"></script>
+  <script src="./app.js?v=9" type="module"></script>
 </head>
 <body>
   <div class="app">
@@ -224,11 +224,17 @@
 
   <div class="hoja-ios" id="hoja-ios" hidden>
     <div class="hoja">
-      <strong>Instalar en iPhone</strong>
-      <ol>
+      <strong id="hoja-titulo">Instalar en iPhone</strong>
+      <ol id="pasos-ios">
         <li>Abrí esta página en <b>Safari</b>.</li>
         <li>Tocá <b>Compartir</b> <svg viewBox="0 0 24 24" class="ico-compartir"><path d="M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg> en la barra de abajo.</li>
         <li>Elegí <b>Agregar a pantalla de inicio</b> y después <b>Agregar</b>.</li>
+      </ol>
+      <ol id="pasos-android" hidden>
+        <li>Abrí esta página en <b>Chrome</b>.</li>
+        <li>Tocá los <b>tres puntos ⋮</b> arriba a la derecha.</li>
+        <li>Elegí <b>Agregar a pantalla de inicio</b> y después <b>Crear acceso directo</b> (o <b>Agregar</b>).</li>
+        <li>Si dice que no se pudo instalar: no pasa nada, podés marcar igual desde Chrome. Para que funcione, liberá espacio y actualizá <b>Chrome</b> y <b>Google Play</b>.</li>
       </ol>
       <button class="primario" id="cerrar-ios">Entendido</button>
     </div>
