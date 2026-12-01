@@ -10,7 +10,9 @@ const diaSemana = (iso) => new Date(iso + "T12:00:00Z").getUTCDay() || 7;
 const min = (hm) => { const m = String(hm || "").match(/^(\d{1,2}):(\d{2})/); return m ? +m[1] * 60 + +m[2] : 0; };
 const hm = (x) => `${String(Math.floor(x / 60) % 24).padStart(2, "0")}:${String(x % 60).padStart(2, "0")}`;
 const clave = (t) => String(t || "").trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
-const trabaja = (dias, d) => ({ "lun a vie": d <= 5, "lun a sab": d <= 6, "lun a dom": true, "sab y dom": d >= 6 })[clave(dias)] ?? null;
+const DIA_SUELTO = { lunes: 1, martes: 2, miercoles: 3, jueves: 4, viernes: 5, sabado: 6, domingo: 7 };
+const trabaja = (dias, d) => { const k = clave(dias); if (DIA_SUELTO[k]) return d === DIA_SUELTO[k]; if (k === "dom y feriados") return d === 7; if (k === "feriados") return false;
+  return ({ "lun a vie": d <= 5, "lun a sab": d <= 6, "lun a dom": true, "sab y dom": d >= 6 })[k] ?? null; };
 
 function azar(semilla) { let s = semilla; return () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; }; }
 
@@ -66,23 +68,27 @@ function estadoDe(p) {
   const hoy = hoyIso(), d = diaSemana(hoy), ahora = ahoraMin();
   const asig = db.asignaciones.filter((a) => a.activo && a.ci === p.ci);
   const deHoy = asig.filter((a) => trabaja(a.dias, d) !== false);
-  const entrada = deHoy.map((a) => a.entrada).filter(Boolean).sort()[0] || "";
-  const salidas = deHoy.map((a) => a.salida).filter(Boolean).sort();
+  const fijas = deHoy.filter((a) => trabaja(a.dias, d) === true), turnos = deHoy.filter((a) => trabaja(a.dias, d) === null);
+  const entrada = fijas.map((a) => a.entrada).filter(Boolean).sort()[0] || "";
+  const entradaTurno = turnos.map((a) => a.entrada).filter(Boolean).sort()[0] || "";
+  const salidas = fijas.map((a) => a.salida).filter(Boolean).sort();
   const marcas = db.marcas.filter((m) => m.ci === p.ci);
   const mh = marcas.filter((m) => m.fecha === hoy);
   const pe = mh.find((m) => m.tipo === "Entrada"), us = mh.filter((m) => m.tipo === "Salida").pop(), ult = mh[mh.length - 1];
   let tarde = "";
-  if (entrada && pe && min(pe.hora) - min(entrada) > TOLERANCIA) tarde = min(pe.hora) - min(entrada);
+  const control = entrada || entradaTurno;
+  if (control && pe && min(pe.hora) - min(control) > TOLERANCIA) tarde = min(pe.hora) - min(control);
   let estado, orden;
   if (ult && ult.tipo === "Entrada") { estado = "En turno"; orden = 3; }
   else if (mh.length) { estado = "Terminó"; orden = 4; }
   else if (!asig.length) { estado = "Sin sitio asignado"; orden = 6; }
   else if (!deHoy.length) { estado = "Libre hoy"; orden = 7; }
+  else if (!fijas.length && turnos.length) { estado = "Según turno"; orden = 7; }
   else if (entrada && ahora > min(entrada) + TOLERANCIA) { estado = "No marcó"; orden = 1; }
   else { estado = entrada ? "Entra " + entrada : "Sin marcar"; orden = 5; }
   if (tarde !== "" && orden > 2) orden = 2;
   return { nombre: p.nombre, ci: p.ci, sitios: (deHoy.length ? deHoy : asig).map((a) => a.sitio).join(", "),
-    horario: entrada ? entrada + (salidas.length ? " a " + salidas[salidas.length - 1] : "") : (asig.length && !deHoy.length ? "Libre hoy" : ""),
+    horario: entrada ? entrada + (salidas.length ? " a " + salidas[salidas.length - 1] : "") : entradaTurno ? "Turno " + entradaTurno : (asig.length && !deHoy.length ? "Libre hoy" : ""),
     estado, entrada: pe ? pe.hora : "", salida: us ? us.hora : "", tarde, ultimoLugar: ult ? ult.sitio : "", enSitio: ult ? ult.enSitio : "", obs: ult?.obs || "", orden };
 }
 const estados = () => db.personas.filter((p) => p.activo).map(estadoDe).sort((a, b) => a.orden - b.orden || a.nombre.localeCompare(b.nombre));
@@ -116,7 +122,7 @@ const ops = {
   personas: () => {
     const est = Object.fromEntries(estados().map((e) => [e.ci, e]));
     return { lugares: lugaresElegir(), personas: db.personas.map((p) => ({ ci: p.ci, nombre: p.nombre, cargo: p.cargo, telefono: p.telefono, activo: p.activo,
-      lugares: db.asignaciones.filter((a) => a.activo && a.ci === p.ci).map((a) => a.sitio), estado: est[p.ci]?.estado || (p.activo ? "" : "Inactivo"),
+      lugares: [...new Set(db.asignaciones.filter((a) => a.activo && a.ci === p.ci).map((a) => a.sitio))], estado: est[p.ci]?.estado || (p.activo ? "" : "Inactivo"),
       entrada: est[p.ci]?.entrada || "", tarde: est[p.ci]?.tarde ?? "" })).sort((a, b) => a.nombre.localeCompare(b.nombre)) };
   },
   persona: ({ ci }) => {
@@ -149,7 +155,7 @@ const ops = {
     return { ci, pin };
   },
   asignar: ({ asignacion: a }) => {
-    if (db.asignaciones.some((x) => x.activo && x.ci === a.ci && x.sitio === a.sitio)) throw new Error("Esa persona ya tiene asignado ese lugar.");
+    if (db.asignaciones.some((x) => x.activo && x.ci === a.ci && x.sitio === a.sitio && clave(x.dias) === clave(a.dias))) throw new Error("Esa persona ya tiene ese lugar con esos mismos días. Cambiá el horario desde \"Horario\".");
     const l = db.lugares.find((x) => x.nombre === a.sitio);
     db.asignaciones.push({ fila: db.asignaciones.length + 2, ci: a.ci, sitio: a.sitio, cliente: l.cliente, dias: a.dias, entrada: a.entrada, salida: a.salida, activo: true });
     return {};

@@ -234,7 +234,7 @@ function chipEstado(estado) {
   if (e === "En turno") c = "verde";
   else if (e === "No marcó") c = "rojo";
   else if (e === "Sin marcar") c = "ambar";
-  else if (["Sin sitio asignado", "Libre hoy", "Inactivo", ""].includes(e)) c = "gris";
+  else if (["Sin sitio asignado", "Libre hoy", "Según turno", "Inactivo", ""].includes(e)) c = "gris";
   const texto = e === "Sin sitio asignado" ? "Sin lugar asignado" : (e || "—");
   return h("span", { class: "chip " + c, text: texto });
 }
@@ -475,12 +475,17 @@ async function vistaFicha(ci) {
   const selDias = selectDias();
   const entrada = h("input", { type: "time", value: "07:00" });
   const salida = h("input", { type: "time", value: "16:00" });
+  // Si ya tiene un lugar, se propone el mismo para sumar otro horario (ej. el sábado).
+  if (r.asignaciones.length) selLugar.value = r.asignaciones[0].sitio;
+  if (r.asignaciones.length) selDias.value = "Sábado";
   const btnAsig = h("button", { class: "btn prim", onclick: async (ev) => {
     if (!selLugar.value) return aviso("Elegí un lugar.", true);
     const ok = await conEspera(ev.currentTarget, () => api("asignar", { asignacion: { ci: p.ci, sitio: selLugar.value, dias: selDias.value, entrada: entrada.value, salida: salida.value } }));
-    if (ok) { aviso(`${selLugar.value} asignado.`); enrutar(); }
-  } }, ic("mas"), "Asignar");
-  const formAsig = p.activo ? h("div", { class: "form-linea" }, campo("Lugar", selLugar), campo("Días", selDias), campo("Entrada", entrada), campo("Salida", salida), btnAsig) : null;
+    if (ok) { aviso(`Horario agregado: ${selLugar.value} · ${selDias.value}.`); enrutar(); }
+  } }, ic("mas"), "Agregar");
+  const formAsig = p.activo ? h("div", {},
+    h("div", { class: "form-linea" }, campo("Lugar", selLugar), campo("Días", selDias), campo("Entrada", entrada), campo("Salida", salida), btnAsig),
+    h("p", { class: "nota", style: "padding:0 18px 14px;margin:0", text: AYUDA_DIAS })) : null;
 
   const marcas = tabla([
     { t: "Fecha", v: (m) => fmtFecha(m.fecha) },
@@ -515,7 +520,7 @@ async function vistaFicha(ci) {
       kpi("Horas este mes", fmtHoras(r.mes.horas), ""),
       kpi("Días trabajados (mes)", r.mes.dias, ""),
       kpi("Marcas fuera de lugar (mes)", r.mes.fuera, r.mes.fuera ? "rojo" : "gris")),
-    tarjeta("Lugares asignados", h("span", { class: "nota", text: "Donde tiene que marcar" }), lugaresAsig, formAsig),
+    tarjeta("Lugares y horarios", h("span", { class: "nota", text: "Puede tener varios horarios en el mismo lugar" }), lugaresAsig, formAsig),
     tarjeta("Marcaciones", h("span", { class: "nota", text: "Últimos 45 días" }), marcas),
     tarjeta("Datos personales", h("button", { class: "btn chico sec", onclick: () => formPersona(p) }, ic("editar"), "Editar"),
       h("div", { class: "cuerpo" }, h("div", { class: "datos-lista" },
@@ -543,8 +548,14 @@ async function verMapaPersona(p) {
   setTimeout(() => { mapa.invalidateSize(); cargar(); }, 80);
 }
 
-const DIAS_OPCIONES = ["Lun a Vie", "Lun a Sáb", "Lun a Dom", "Sáb y Dom", "Según turno"];
-const selectDias = (valor = "Lun a Sáb") => h("select", {}, DIAS_OPCIONES.map((d) => h("option", { value: d, text: d, selected: d === valor })));
+const DIAS_GRUPOS = [
+  ["Semana", ["Lun a Vie", "Lun a Sáb", "Lun a Dom", "Sáb y Dom"]],
+  ["Un solo día", ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]],
+  ["Feriados y turnos", ["Dom y feriados", "Feriados", "Según turno"]],
+];
+const selectDias = (valor = "Lun a Sáb") => h("select", {}, DIAS_GRUPOS.map(([g, lista]) =>
+  h("optgroup", { label: g }, lista.map((d) => h("option", { value: d, text: d, selected: d === valor })))));
+const AYUDA_DIAS = "Para otro horario el sábado, agregá otra línea con el mismo lugar. \"Según turno\": si ese día marca se controla la hora, pero si no viene no cuenta como falta.";
 
 function formPersona(p, lugares = []) {
   const nuevo = !p;
@@ -605,7 +616,7 @@ function formAsignacion(p, a) {
     const r = await conEspera(ev.currentTarget, () => api("editarAsignacion", { asignacion: { fila: a.fila, ci: p.ci, sitio: a.sitio, dias: dias.value, entrada: entrada.value, salida: salida.value } }));
     if (r) { $("#modal").close(); aviso("Horario actualizado."); enrutar(); }
   } });
-  abrirModal(`Horario · ${a.sitio}`, h("div", { class: "grilla" }, campo("Días", dias, "", "ancho"), campo("Entrada", entrada), campo("Salida", salida)),
+  abrirModal(`Horario · ${a.sitio}`, h("div", { class: "grilla" }, campo("Días", dias, AYUDA_DIAS, "ancho"), campo("Entrada", entrada), campo("Salida", salida)),
     [h("button", { class: "btn sec", text: "Cancelar", onclick: () => $("#modal").close() }), guardar]);
 }
 
