@@ -93,11 +93,54 @@ function guardarSesion(s) {
 
 class ErrorSesion extends Error {}
 
+// Lo último que se vio de cada pantalla, para mostrarlo al instante mientras llega lo nuevo.
+// Se guarda en este navegador (por cuenta) y se borra al cerrar sesión o al hacer un cambio.
+const CLAVE_GUARDADOS = "provepar-admin-guardados";
+const LECTURAS = new Set(["inicio", "personas", "persona", "lugares"]);
+const MAX_GUARDADOS = 25;
+let guardados = {};      // clave -> { t, r }
+let usarGuardados = false; // true mientras se arma una pantalla por primera vez
+let usados = [];         // claves que se sirvieron desde lo guardado en esa pasada
+let pedirFresco = false; // botón Actualizar: el servidor vuelve a leer la planilla
+
+function cargarGuardados() {
+  try {
+    const g = JSON.parse(localStorage.getItem(CLAVE_GUARDADOS) || "null");
+    guardados = g && g.email && g.email === sesion?.usuario?.email ? g.datos || {} : {};
+  } catch { guardados = {}; }
+}
+function persistirGuardados() {
+  const claves = Object.keys(guardados).sort((a, b) => guardados[b].t - guardados[a].t);
+  claves.slice(MAX_GUARDADOS).forEach((k) => delete guardados[k]);
+  try { localStorage.setItem(CLAVE_GUARDADOS, JSON.stringify({ email: sesion?.usuario?.email || "", datos: guardados })); }
+  catch { /* sin lugar: se sigue sin guardar */ }
+}
+function olvidarGuardados() {
+  guardados = {};
+  try { localStorage.removeItem(CLAVE_GUARDADOS); } catch { /* nada */ }
+}
+
 async function api(op, datos = {}) {
-  if (DEMO) return demoApi(op, datos);
-  if (!sesion || sesion.exp * 1000 < Date.now() + 30000) {
+  if (!DEMO && (!sesion || sesion.exp * 1000 < Date.now() + 30000)) {
     cerrarSesion("Tu sesión venció. Volvé a ingresar.");
     throw new ErrorSesion("Sesión vencida.");
+  }
+  const clave = LECTURAS.has(op) ? op + JSON.stringify(datos) : null;
+  if (clave && usarGuardados && guardados[clave]) {
+    usados.push(clave);
+    return structuredClone(guardados[clave].r);
+  }
+  const r = await pedir(op, { ...datos, ...(clave && pedirFresco ? { fresco: true } : {}) });
+  if (clave) { guardados[clave] = { t: Date.now(), r }; persistirGuardados(); }
+  else if (!["sesion", "foto", "reporte", "mapa"].includes(op)) olvidarGuardados(); // hubo un cambio
+  return structuredClone(r);
+}
+
+async function pedir(op, datos) {
+  if (DEMO) {
+    const demora = Number(new URLSearchParams(location.search).get("demora")) || 0; // para probar la espera
+    if (demora) await new Promise((r) => setTimeout(r, demora));
+    return demoApi(op, datos);
   }
   let resp;
   try {
@@ -169,8 +212,10 @@ async function alIngresar(respuesta) {
   }
 }
 
-function cerrarSesion(mensaje = "") {
+// Al vencer la sesión se conserva lo guardado (es de esta cuenta); al tocar Salir se borra.
+function cerrarSesion(mensaje = "", borrarDatos = false) {
   guardarSesion(null);
+  if (borrarDatos) olvidarGuardados();
   if (window.google?.accounts?.id) google.accounts.id.disableAutoSelect();
   mostrarIngreso(mensaje);
 }
@@ -179,6 +224,7 @@ function entrarAlSistema() {
   $("#ingreso").hidden = true;
   $("#sistema").hidden = false;
   $("#demo-aviso").hidden = !DEMO;
+  cargarGuardados();
   const u = sesion.usuario || {};
   $("#u-nombre").textContent = u.nombre || u.email || "";
   $("#u-email").textContent = u.email || "";
@@ -201,7 +247,11 @@ function titulo(t, sub = "") {
   document.title = `${t} | Provepar`;
 }
 
-async function enrutar() {
+/**
+ * Muestra la pantalla de la ruta. Si hay datos guardados de la última vez, la arma al instante con ellos
+ * y en seguida la vuelve a pedir al servidor: si cambió algo y no se empezó a usar, la reemplaza.
+ */
+async function enrutar(opciones = {}) {
   if ($("#sistema").hidden) return;
   const partes = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
   const ruta = partes[0] || "inicio";
@@ -212,19 +262,59 @@ async function enrutar() {
   vista.replaceChildren(h("div", { class: "cargando", text: "Cargando…" }));
   const vistas = { inicio: vistaInicio, personas: partes[1] ? () => vistaFicha(partes[1]) : vistaPersonas, lugares: vistaLugares,
     marcaciones: vistaMarcaciones, reportes: vistaReportes };
-  try {
-    const nodo = await (vistas[ruta] || vistaInicio)();
-    if (mio !== turno) return;
+  const armar = async (conGuardados) => {
+    usarGuardados = conGuardados; usados = []; pedirFresco = !!opciones.fresco;
+    try {
+      const nodo = await (vistas[ruta] || vistaInicio)();
+      return { nodo, usados: usados.slice(), pendientes: despuesDeMostrar.splice(0) };
+    } finally { usarGuardados = false; pedirFresco = false; }
+  };
+  const mostrar = ({ nodo, pendientes }, arriba) => {
+    limpiarMapas();
+    const y = window.scrollY;
     vista.replaceChildren(nodo);
-    window.scrollTo(0, 0);
-    despuesDeMostrar.splice(0).forEach((f) => f());
+    window.scrollTo(0, arriba ? 0 : y);
+    pendientes.forEach((f) => f());
+  };
+  try {
+    const primera = await armar(!opciones.fresco);
+    if (mio !== turno) return;
+    mostrar(primera, true);
+    if (primera.usados.length) await refrescar(mio, primera.usados, armar, mostrar);
   } catch (e) {
     if (mio !== turno || e instanceof ErrorSesion) return;
     vista.replaceChildren(h("div", { class: "tarjeta" }, h("div", { class: "vacio" }, e.message,
-      h("div", { style: "margin-top:12px" }, h("button", { class: "btn sec", onclick: enrutar, text: "Reintentar" })))));
+      h("div", { style: "margin-top:12px" }, h("button", { class: "btn sec", onclick: () => enrutar(), text: "Reintentar" })))));
   }
 }
 const despuesDeMostrar = [];
+
+/** Vuelve a armar la pantalla con datos nuevos; solo la reemplaza si cambiaron y la persona no empezó a usarla. */
+async function refrescar(mio, claves, armar, mostrar) {
+  const vista = $("#vista"), boton = $("#actualizar"), sub = $("#subtitulo");
+  const antes = claves.map((k) => JSON.stringify(guardados[k]?.r ?? null));
+  let tocada = false;
+  const marcar = () => { tocada = true; };
+  ["pointerdown", "keydown", "input"].forEach((ev) => vista.addEventListener(ev, marcar, { once: true, capture: true }));
+  boton.classList.add("girando");
+  const subOriginal = sub.textContent;
+  sub.textContent = (subOriginal ? subOriginal + " · " : "") + "actualizando…";
+  try {
+    const nueva = await armar(false);
+    if (mio !== turno) return;
+    const cambio = claves.some((k, i) => JSON.stringify(guardados[k]?.r ?? null) !== antes[i]);
+    if (cambio && !tocada) mostrar(nueva, false);
+    else if (cambio) aviso("Hay datos nuevos: tocá Actualizar para verlos.");
+  } catch (e) {
+    if (mio === turno && !(e instanceof ErrorSesion)) aviso("No se pudo actualizar: se muestran los últimos datos.", true);
+  } finally {
+    ["pointerdown", "keydown", "input"].forEach((ev) => vista.removeEventListener(ev, marcar, { capture: true }));
+    if (mio === turno) {
+      boton.classList.remove("girando");
+      if (sub.textContent.endsWith("actualizando…")) sub.textContent = sub.textContent.replace(/( · )?actualizando…$/, "");
+    }
+  }
+}
 
 // ------------------------------------------------------------------ piezas comunes
 
@@ -1052,9 +1142,14 @@ async function excelMarcaciones(lista, datos) {
 // ------------------------------------------------------------------ arranque
 
 window.addEventListener("hashchange", enrutar);
-$("#actualizar").addEventListener("click", async (e) => { e.currentTarget.classList.add("girando"); cachePersonas = null; await enrutar(); e.currentTarget.classList.remove("girando"); });
-$("#salir").addEventListener("click", () => cerrarSesion());
-$("#salir-movil").addEventListener("click", () => cerrarSesion());
+$("#actualizar").addEventListener("click", async (e) => {
+  const b = e.currentTarget;
+  b.classList.add("girando");
+  cachePersonas = null;
+  try { await enrutar({ fresco: true }); } finally { b.classList.remove("girando"); }
+});
+$("#salir").addEventListener("click", () => cerrarSesion("", true));
+$("#salir-movil").addEventListener("click", () => cerrarSesion("", true));
 
 (async function iniciar() {
   if (DEMO) {
@@ -1064,6 +1159,12 @@ $("#salir-movil").addEventListener("click", () => cerrarSesion());
   const s = leerSesion();
   if (!s) return mostrarIngreso();
   sesion = s;
+  // Al recargar con la sesión abierta se entra directo; el servidor la vuelve a validar en cada pedido.
+  if (s.usuario) {
+    entrarAlSistema();
+    api("sesion").then((r) => { sesion.usuario = r.usuario; guardarSesion(sesion); }).catch(() => {});
+    return;
+  }
   try {
     const r = await api("sesion");
     sesion.usuario = r.usuario;
