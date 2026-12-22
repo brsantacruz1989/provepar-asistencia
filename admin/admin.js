@@ -331,8 +331,11 @@ function chipEstado(estado) {
 const chipTarde = (min) => min !== "" && min != null && Number(min) > 0 ? h("span", { class: "chip ambar", text: `Tarde ${min} min` }) : null;
 const chipEnLugar = (v) => v === "SI" ? h("span", { class: "chip verde", text: "En su lugar" }) : v === "NO" ? h("span", { class: "chip rojo", text: "Fuera" }) : h("span", { class: "muted", text: "—" });
 
-function kpi(etiqueta, valor, color = "", nota = "") {
-  return h("div", { class: "kpi " + color }, h("span", { text: etiqueta }), h("b", { text: String(valor) }), nota ? h("small", { text: nota }) : null);
+/** Tarjeta con un número. Con alTocar es un botón que abre la lista de esas personas. */
+function kpi(etiqueta, valor, color = "", nota = "", alTocar = null) {
+  return h(alTocar ? "button" : "div", { class: `kpi ${color}${alTocar ? " tocable" : ""}`, type: alTocar ? "button" : null, onclick: alTocar || (() => {}) },
+    h("span", { text: etiqueta }), h("b", { text: String(valor) }), nota ? h("small", { text: nota }) : null,
+    alTocar ? h("em", { text: "Ver quiénes" }) : null);
 }
 
 function tarjeta(tituloTxt, extra, ...cuerpo) {
@@ -436,11 +439,26 @@ async function vistaInicio() {
   const r = await api("inicio");
   titulo("Inicio", fmtFechaLarga(r.hoy));
   const k = r.kpis;
-  let filtro = "atencion";
+  let filtro = "atencion", seg = null, cajaEstado = null;
   const cajaTabla = h("div");
   const atencion = (e) => ["No marcó", "Sin marcar"].includes(e.estado) || (e.tarde !== "" && e.tarde != null) || e.enSitio === "NO";
+  // Igual que el indicador: cuenta cualquier marca de hoy fuera de su lugar, no solo la última.
+  const ciFuera = new Set();
+  const anotarFuera = (marcas) => (marcas || []).forEach((m) => { if (m.fecha === r.hoy && m.enSitio === "NO") ciFuera.add(String(m.ci)); });
+  anotarFuera(r.marcas);
+  const grupos = {
+    atencion: ["Estado de hoy", atencion],
+    turno: ["Estado de hoy", (e) => e.estado === "En turno"],
+    todos: ["Estado de hoy", () => true],
+    noMarco: ["No marcaron", (e) => e.estado === "No marcó"],
+    tarde: ["Llegadas tarde", (e) => e.tarde !== "" && e.tarde != null],
+    fuera: ["Fuera de su lugar", (e) => e.enSitio === "NO" || ciFuera.has(String(e.ci))],
+  };
   const pintar = () => {
-    const filas = r.estado.filter((e) => filtro === "todos" || (filtro === "turno" ? e.estado === "En turno" : atencion(e)));
+    const filas = r.estado.filter(grupos[filtro][1]);
+    const tit = cajaEstado?.querySelector("h2");
+    if (tit) tit.textContent = grupos[filtro][0] + (["noMarco", "tarde", "fuera"].includes(filtro) ? ` (${filas.length})` : "");
+    seg?.querySelectorAll("button").forEach((b) => b.classList.toggle("activo", b.dataset.f === filtro));
     cajaTabla.replaceChildren(tabla([
       { t: "Persona", v: (e) => personaCelda(e.nombre, `CI ${e.ci}`) },
       { t: "Lugar", v: (e) => e.sitios || h("span", { class: "muted", text: "—" }) },
@@ -450,9 +468,20 @@ async function vistaInicio() {
       { t: "Salida", v: (e) => e.salida || "—" },
     ], filas, { clic: (e) => (location.hash = `#/personas/${encodeURIComponent(e.ci)}`), vacio: filtro === "atencion" ? "Nada que revisar por ahora." : "Nadie en este grupo." }));
   };
-  const seg = h("div", { class: "segmento" }, [["atencion", "Requiere atención"], ["turno", "En turno"], ["todos", "Todos"]].map(([v, t]) =>
-    h("button", { class: v === filtro ? "activo" : null, text: t, onclick: (ev) => { filtro = v; seg.querySelectorAll("button").forEach((b) => b.classList.toggle("activo", b === ev.currentTarget)); pintar(); } })));
+  seg = h("div", { class: "segmento" }, [["atencion", "Requiere atención"], ["turno", "En turno"], ["todos", "Todos"]].map(([v, t]) =>
+    h("button", { "data-f": v, text: t, onclick: () => { filtro = v; pintar(); } })));
+  cajaEstado = tarjeta("Estado de hoy", seg, cajaTabla);
   pintar();
+  const abrir = (grupo, cantidad) => cantidad ? () => {
+    filtro = grupo;
+    pintar();
+    cajaEstado.scrollIntoView({ behavior: "smooth", block: "start" });
+    // Inicio trae solo las últimas marcas: si hoy hubo más, se piden todas para que la lista coincida con el número.
+    if (grupo === "fuera" && k.marcaciones > r.marcas.length) {
+      api("reporte", { desde: r.hoy, hasta: r.hoy }).then((d) => { anotarFuera(d.fuera); if (filtro === "fuera") pintar(); })
+        .catch(() => aviso("No se pudo completar la lista. Probá de nuevo.", true));
+    }
+  } : null;
 
   const divMapa = h("div", { class: "mapa" });
   enCuantoSeVea(divMapa, (div) => {
@@ -469,13 +498,13 @@ async function vistaInicio() {
 
   return h("div", { style: "display:contents" },
     h("div", { class: "kpis" },
-      kpi("En turno ahora", k.enTurno, "verde", `de ${k.personas} personas`),
-      kpi("No marcaron", k.noMarco, k.noMarco ? "rojo" : "gris", "pasada su hora de entrada"),
-      kpi("Llegadas tarde", k.tarde, k.tarde ? "ambar" : "gris", "más de 10 min"),
-      kpi("Fuera de su lugar", k.fuera, k.fuera ? "rojo" : "gris", "marcaron lejos"),
+      kpi("En turno ahora", k.enTurno, "verde", `de ${k.personas} personas`, abrir("turno", k.enTurno)),
+      kpi("No marcaron", k.noMarco, k.noMarco ? "rojo" : "gris", "pasada su hora de entrada", abrir("noMarco", k.noMarco)),
+      kpi("Llegadas tarde", k.tarde, k.tarde ? "ambar" : "gris", "más de 10 min", abrir("tarde", k.tarde)),
+      kpi("Fuera de su lugar", k.fuera, k.fuera ? "rojo" : "gris", "marcaron lejos", abrir("fuera", k.fuera)),
       kpi("Marcaciones hoy", k.marcaciones, ""),
     ),
-    tarjeta("Estado de hoy", seg, cajaTabla),
+    cajaEstado,
     h("div", { class: "dos-col iguales" },
       tarjeta("Mapa de hoy", h("span", { class: "nota", text: "Verde: en su lugar · Rojo: fuera" }), divMapa),
       tarjeta("Últimas marcaciones", null, ultimas)));

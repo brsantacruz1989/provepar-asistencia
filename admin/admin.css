@@ -106,6 +106,10 @@ a.btn, a.etiqueta { text-decoration: none; }
 .kpi span { color: var(--gris); font-size: 12px; font-weight: 500; }
 .kpi b { font-size: 28px; line-height: 1.1; color: var(--azul-muy-osc); font-weight: 700; font-variant-numeric: tabular-nums; }
 .kpi small { color: var(--gris-claro); font-size: 11px; }
+.kpi.tocable { text-align: left; align-items: flex-start; }
+.kpi.tocable:hover { border-color: var(--azul); }
+.kpis + .tarjeta { scroll-margin-top: 90px; }
+.kpi em { color: var(--azul); font-size: 12px; font-style: normal; font-weight: 600; margin-top: 4px; }
 
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 99px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--azul-suave); color: var(--azul); }
 .chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
